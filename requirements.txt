@@ -3,7 +3,7 @@ rich>=15.0.0
 rich-click>=1.9.9
 PyYAML>=6.0.4
 starlette>=1.10.0
-uvicorn>=0.54.0
+uvicorn>=0.55.0
 
 # The native window. GTK backend, so it uses the system WebKitGTK rather than
 # bundling a second Chromium — which is why .venv sets
