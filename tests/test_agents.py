@@ -510,3 +510,86 @@ def test_outside_the_deck_scope_nothing_is_starred(two, monkeypatch):
     monkeypatch.setattr("skyboss.deck.primary_ids", lambda sessions: pytest.fail("asked for the primary"))
     envelope = json.loads(CliRunner().invoke(cli, ["--json", "agents", "--scope", "outside"]).stdout)
     assert not any(r["primary"] for r in envelope["data"])
+
+
+# ============================================================================
+# Claude Desktop — Desktop's word, and the sessions it has parked
+# ============================================================================
+
+NOW = datetime(2026, 12, 7, tzinfo=timezone.utc)
+HOUR_MS = 3_600_000
+
+
+def a_desktop(store, name: str, hours_ago: float = 1, extra: dict | None = None, **over: object):
+    folder = store / "acct" / "org"
+    folder.mkdir(parents=True, exist_ok=True)
+    record = {
+        "sessionId": f"local_{name}",
+        "cliSessionId": name,
+        "title": name,
+        "cwd": f"/src/{name}",
+        "isArchived": False,
+        "lastActivityAt": int(NOW.timestamp() * 1000 - hours_ago * HOUR_MS),
+    }
+    record.update(extra or {}, **over)
+    (folder / f"local_{name}.json").write_text(json.dumps(record))
+
+
+def summary(word):
+    return {"postTurnSummary": {"status_category": word}}
+
+
+def test_a_live_desktop_session_carries_desktops_word(tmp_path):
+    from skyboss.agents import desktop
+
+    a_desktop(tmp_path, "x", extra=summary("blocked"))
+    out = desktop([Session("claude", "x", status="idle", pid=7)], tmp_path, NOW)
+    assert [(s.id, s.status) for s in out.sessions] == [("x", "blocked")]
+
+
+def test_busy_outranks_desktops_word(tmp_path):
+    from skyboss.agents import desktop
+
+    a_desktop(tmp_path, "x", extra=summary("completed"))
+    out = desktop([Session("claude", "x", status="busy", pid=7)], tmp_path, NOW)
+    assert out.sessions[0].status == "busy"
+
+
+def test_a_desktop_session_with_no_process_is_parked_after_the_live_ones(tmp_path):
+    from skyboss.agents import desktop
+
+    a_desktop(tmp_path, "old", hours_ago=30)
+    a_desktop(tmp_path, "new", hours_ago=2)
+    a_desktop(tmp_path, "waits", hours_ago=50, extra=summary("blocked"))
+    out = desktop([Session("claude", "live", status="idle", pid=7)], tmp_path, NOW)
+    assert [(s.id, s.status, s.pid) for s in out.sessions] == [
+        ("live", "idle", 7),
+        ("new", "parked", 0),
+        ("old", "parked", 0),
+        ("waits", "blocked", 0),
+    ]
+
+
+def test_archived_and_week_old_desktop_sessions_are_not_drawn(tmp_path):
+    from skyboss.agents import desktop
+
+    a_desktop(tmp_path, "archived", isArchived=True)
+    a_desktop(tmp_path, "stale", hours_ago=24 * 8)
+    assert desktop([], tmp_path, NOW).sessions == []
+
+
+def test_no_desktop_store_is_silent(tmp_path):
+    from skyboss.agents import desktop
+
+    out = desktop([], tmp_path / "gone", NOW)
+    assert (out.sessions, out.problems, out.read) == ([], [], 0)
+
+
+def test_the_command_draws_parked_rows_without_a_claim(tmp_path, monkeypatch):
+    monkeypatch.setenv("SB_CLAUDE_DESKTOP", str(tmp_path))
+    monkeypatch.setattr("skyboss.agents.providers", lambda: [Fake("claude")])
+    monkeypatch.setattr("skyboss.agents.git_common_dir", lambda cwd: "/one/repo")
+    a_desktop(tmp_path, "a", hours_ago=1)
+    a_desktop(tmp_path, "b", hours_ago=1)
+    envelope = json.loads(CliRunner().invoke(cli, ["--json", "agents"]).stdout)
+    assert [(r["status"], r["claim"]) for r in envelope["data"]] == [("parked", ""), ("parked", "")]

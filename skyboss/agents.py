@@ -38,10 +38,12 @@ only the peer messages a session received, for the deck's messages pane.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -316,6 +318,115 @@ def epoch_ms(value) -> datetime | None:
         return None
 
 
+# ============================================================================
+# Claude Desktop — sessions the registry cannot see
+# ============================================================================
+
+#: How far back a parked Desktop session is still drawn. Ruled 2026-12-07.
+PARKED_WINDOW = timedelta(days=7)
+PARKED = "parked"
+#: The Desktop word that outranks `parked`: the session is waiting on the operator.
+BLOCKED = "blocked"
+
+
+def desktop_store() -> Path | None:
+    """Where Claude Desktop keeps one record per Code-tab session, or `None`.
+
+    `SB_CLAUDE_DESKTOP` overrides it, and set empty turns the read off; the
+    suite sets it so no test reads the operator's sidebar."""
+    if "SB_CLAUDE_DESKTOP" in os.environ:
+        return Path(os.environ["SB_CLAUDE_DESKTOP"]) if os.environ["SB_CLAUDE_DESKTOP"] else None
+    home = Path.home()
+    if sys.platform == "darwin":
+        root = home / "Library" / "Application Support" / "Claude"
+    elif os.name == "nt":
+        root = Path(os.environ["APPDATA"]) / "Claude" if os.environ.get("APPDATA") else None
+    else:
+        root = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "Claude"
+    return root / "claude-code-sessions" if root else None
+
+
+@dataclass
+class Desktop:
+    """What Desktop's store added to one `agents` answer."""
+
+    sessions: list[Session]
+    problems: list[str] = field(default_factory=list)
+    read: int = 0
+
+
+def desktop(live: list[Session], store: Path | None, now: datetime) -> Desktop:
+    """`live` with Desktop's word on its rows, then the parked rows after them.
+
+    Desktop spawns a session's process only while it is in use, so the registry
+    misses every sidebar session it has parked. Same contract as the registry:
+    internal, unversioned, every field optional, and absent means silent. Only
+    the `agents` command calls this — the deck reads `busy`/`idle` and must not
+    meet Desktop's words. See [[agent-sessions]] round 5.
+    """
+    out = Desktop(sessions=list(live))
+    try:
+        files = sorted(store.glob("*/*/local_*.json")) if store and store.is_dir() else []
+    except OSError:
+        return out
+    records: list[dict] = []
+    for path in files:
+        out.read += 1
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError) as exc:
+            out.problems.append(f"claude desktop: {path.name} unreadable — {exc}")
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+
+    by_cli = {}
+    for r in records:
+        for key in (r.get("cliSessionId"), r.get("lastAssistantCliSessionId")):
+            if key:
+                by_cli.setdefault(str(key), r)
+    seen: set[int] = set()
+    for i, s in enumerate(out.sessions):
+        r = by_cli.get(s.id)
+        if r is None:
+            continue
+        seen.add(id(r))
+        word = _desktop_word(r)
+        if word and s.status != "busy":
+            out.sessions[i] = replace(s, status=word)
+
+    cutoff = now - PARKED_WINDOW
+    parked = []
+    for r in records:
+        last = epoch_ms(r.get("lastActivityAt"))
+        if id(r) in seen or r.get("isArchived") or last is None or last < cutoff:
+            continue
+        ident = str(r.get("cliSessionId") or r.get("sessionId") or "")
+        if not ident:
+            continue
+        status = BLOCKED if _desktop_word(r) == BLOCKED else PARKED
+        parked.append(
+            (
+                last,
+                Session(
+                    provider="claude",
+                    id=ident,
+                    name=str(r.get("title") or ""),
+                    cwd=str(r.get("cwd") or ""),
+                    status=status,
+                ),
+            )
+        )
+    # Undated, so `order` keeps them after every live row; newest activity first.
+    out.sessions += [s for _, s in sorted(parked, key=lambda pair: pair[0], reverse=True)]
+    return out
+
+
+def _desktop_word(record: dict) -> str:
+    summary = record.get("postTurnSummary")
+    return str(summary.get("status_category") or "") if isinstance(summary, dict) else ""
+
+
 def providers() -> list[Adapter]:
     """Every adapter this build ships.
 
@@ -575,6 +686,10 @@ def agents(only: str | None, scope: str = "all") -> Result:
         sb agents
         sb agents --only claude
 
+    Claude Desktop sessions also show Desktop's own status (`blocked`,
+    `review_ready`, `completed`) when not busy. Desktop sessions with no process,
+    active in the last 7 days, follow as `parked` (`blocked` when waiting on you).
+
     An observe — a window may pin it and refresh it on a cadence. It reads what
     each session published about itself and never starts, stops, or messages
     one.
@@ -602,7 +717,14 @@ def agents(only: str | None, scope: str = "all") -> Result:
             "no /proc to confirm the process is still the one that wrote the record"
         )
 
+    # Before the parked rows join: a session with no process holds no claim.
     letters, unknown = claims(sessions)
+    if wanted is None or "claude" in wanted:
+        extra = desktop(sessions, desktop_store(), datetime.now(timezone.utc))
+        sessions = extra.sessions
+        for problem in extra.problems:
+            result.warn(problem)
+        tally.read += extra.read
     if unknown:
         # Counted for the reason `unverified` is: a row with no letter looks
         # the same whether it is alone in its repository or was never asked.

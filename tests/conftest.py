@@ -145,6 +145,8 @@ _ISOLATED_HOME = Path(tempfile.mkdtemp(prefix="sb-home-")) / "home"
 os.environ["SB_HOME"] = str(_ISOLATED_HOME)
 # The deck may write console themes into Claude Code's configuration; never the operator's.
 os.environ["CLAUDE_CONFIG_DIR"] = str(_ISOLATED_HOME.parent / "claude")
+# Nor Claude Desktop's sidebar, which `sb agents` reads for parked sessions.
+os.environ["SB_CLAUDE_DESKTOP"] = ""
 # Inside a deck tab the suite would inherit that deck; a test names its deck through deck.toml.
 os.environ.pop("SB_DECK", None)
 

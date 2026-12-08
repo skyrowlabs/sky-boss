@@ -4,7 +4,7 @@ slug: agent-sessions
 category: projects
 agent_value: 3
 completed: 2026-09-01
-updated: 2026-10-17
+updated: 2026-12-07
 tags: [observe, agents, adapters]
 summary: Lists the agent sessions running right now across every provider, behind an adapter seam, and draws them on an `agents` screen that marks sessions sharing a repository as an advisory claim.
 created: 2026-08-29
@@ -178,6 +178,14 @@ operator 2026-10-17; see Notes.
       table and present in the envelope. Ruled by the operator 2026-11-10; see Notes.
 - [x] The deck's brief tells a tab to send there when ListAgents has no live session by the name.
 
+### Round 5 — Claude Desktop's sidebar (2026-12-07)
+
+- [x] A live Desktop session shows Desktop's own word (`blocked`, `review_ready`, `completed`)
+      unless it is `busy`.
+- [x] A Desktop session with no process, not archived and active in the last 7 days, follows the
+      live rows as `parked`, or `blocked` when it waits on the operator. It holds no claim.
+- [x] Both happen in the `agents` command only; the deck still reads the registry's `busy`/`idle`.
+
 ## Notes
 
 ### Round 1 — drafted, awaiting the word (2026-08-29)
@@ -300,3 +308,13 @@ Nothing in this repo decides what ListAgents lists, so the fallback is an addres
 resolve elsewhere. `sb agents` already reads the socket to attribute messages; `to` reports it.
 
 **Still an observe.** Reporting a path is a read. Sending stays the agent's own SendMessage.
+
+### 2026-12-07 — round 5 ruled and built: parked Desktop sessions
+
+**The operator ruled both halves** after the start page missed Desktop sessions: parked rows with a
+7-day window, and Desktop's status word on its rows. This widens *now* on purpose. Desktop starts a
+session's process only while it is in use, so a session in the sidebar is still open work even
+when nothing is running. `sb agents` reads `<Desktop config>/claude-code-sessions/*/*/local_*.json`
+under the same contract as the registry: internal, every field optional, absent means silent.
+The status enum widens by this decision; the record does not grow. Cowork sessions run in a VM
+and stay out, as no adapter has a liveness check for them.
