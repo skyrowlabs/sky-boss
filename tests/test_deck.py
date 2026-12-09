@@ -1041,6 +1041,17 @@ def test_claude_under_a_shell_is_found_through_the_process_tree():
     assert [(r["where"], r["status"], r["pid"]) for r in rows] == [("deck", "waiting", 12)]
 
 
+def test_a_waiting_tab_says_what_for_and_the_column_comes_only_with_it():
+    from dataclasses import replace
+
+    held = replace(a_session(10, "waiting"), waiting_for="permission prompt")
+    rows = queue_rows([pane("@1", 0, "jam", 10), pane("@2", 1, "mh", 20)], [held, a_session(20)], {}, NOW)
+    assert {r["window"]: r["for"] for r in rows} == {"jam": "permission prompt", "mh": ""}
+    assert "for" in [c["key"] for c in deck_.view_of(rows)["columns"]]
+    quiet = queue_rows([pane("@2", 1, "mh", 20)], [a_session(20)], {}, NOW)
+    assert "for" in deck_.view_of(quiet)["hidden"]
+
+
 def test_a_queue_pane_alone_is_not_a_row():
     rows = queue_rows([pane("@1", 0, "queue", 10, role="queue")], [], {}, NOW)
     assert rows == []

@@ -5,7 +5,7 @@ priority: medium
 category: surfaces
 agent_value: 3
 shelf_status: in-progress
-updated: 2026-11-20
+updated: 2026-12-09
 tags: [agents, act, tmux, surfaces]
 summary: Adds `sb deck`, a tmux session holding one window per agent, plus a queue of sessions waiting on the operator, read by both surfaces. It is the first surface built to act, and the long-term goal is that it fuses with the canvas.
 ---
@@ -13,8 +13,8 @@ summary: Adds `sb deck`, a tmux session holding one window per agent, plus a que
 # The deck: a tmux command center for agent sessions
 
 > **Status**: 🟡 In progress
-> **Priority**: Medium. Round 26, built: a shortcuts overlay on M-/ and a two-part footer. Round 25, built: a profile is a set of agents, a session is a deck with its own state, and the launcher manages both.
-> **Updated**: 2026-11-20
+> **Priority**: Medium. Round 27, built: a waiting tab says what it waits for, and a Claude Code mod is measured and not built. Round 26, built: a shortcuts overlay on M-/ and a two-part footer. Round 25, built: a profile is a set of agents, a session is a deck with its own state, and the launcher manages both.
+> **Updated**: 2026-12-09
 
 ## Problem
 
@@ -863,6 +863,30 @@ more". Ruled the same day: the pie dial.
       write. With no loop it reads a dim `not running`, so a dial turning over a stopped time is
       how a dead loop shows. `⟳`, `next in Ns` and the word `marks` go.
 - [x] **Does not do.** It does not rebind any key, and it does not change the tab row.
+
+## Phase 27 (round 27): what a tab waits for, and whether a mod should report it
+
+Asked by Jeston, 2026-12-09: whether the deck's features belong in a Claude Code plugin rather than
+around the CLI. The answer was that hosting, sessions and everything across tabs cannot live inside
+one session, and that the reads of Claude Code's internals might. Measuring that found the registry
+already carries what a mod would have added.
+
+- [x] **Measured: a mod cannot see the trust dialog.** A probe mod under `claude --plugin-dir`, in
+      a never-trusted folder, logged nothing for 28s at the dialog, not even `ui.render`; trusted,
+      it logged `session.start` within 30ms, which is the positive control. The registry had only
+      `<pid>.*.key`. So `unregistered` stays the deck's answer for that state.
+- [x] **Measured: a mod sees the permission ask exactly**, as `session.state` going
+      `busy` → `waiting` with `waitingFor: "permission prompt"`, and `classic.PermissionRequest`
+      carrying the tool and its input. A denial goes back to `idle` and `tool.run` never fires.
+- [x] **The registry writes the same `waitingFor`, in the same millisecond.** The values the mod
+      API names are `permission prompt`, `input needed`, `dialog open`, `goal proposal`,
+      `sandbox request` and `worker request`.
+- [x] **`for` is read from the registry** into `Session.waiting_for`, only beside `waiting`, and
+      drawn as a `for` column in `sb agents` and `sb deck queue` that appears only when some row
+      waits. The deck's hooks already give the tool for a permission ask; `for` covers the waits
+      no hook reports, such as `input needed` and `dialog open`.
+- [x] **Does not do.** It does not change the `status` word, which the tab ground, the queue's sort
+      and `settle` compare against, and it does not build a mod.
 
 ## Dropped, and why
 
@@ -1791,6 +1815,10 @@ kept the TODOS pane's pid.
 
 - **Asked for and ruled by Jeston** in the sky-boss tab: the overlay on `M-/`, and the pie dial
   over the five-cell bar.
+- **A Claude Code mod as the deck's feed** (round 27). It cannot load at the trust dialog, the
+  registry already carries `waitingFor`, and `$.fs` has no append, so a feed is a whole-file
+  rewrite per event. What it would add is the tool and its input, which the deck's hooks already
+  give. It reopens if the registry stops carrying `waitingFor`.
 
 ### 2026-11-20: round 26 built
 
@@ -1813,3 +1841,15 @@ kept the TODOS pane's pid.
   beside. When the probe's last tab was ended the marks loop left as designed, and the dial kept
   turning over a stopped `21:53:48`. M-/ opened two columns at 200×50 and the full client at
   100×30; a key and a click each closed it.
+
+### 2026-12-09: round 27 built
+
+- **Measured on Claude Code 2.1.340**, a probe mod logging every event to a file, the real `claude`
+  in a detached tmux on its own socket, default permission mode, one `touch x` asked and denied.
+  Auto mode was switched off first, so whether a classifier ask shows as `waiting` is unknown, as
+  are Desktop and background sessions.
+- **`waiting_for` is a field on the thin record**, which the record's docstring warns against.
+  It is admitted as part of `status` rather than an extra: it is empty unless `status` is
+  `waiting`, and the Desktop overlay clears it when it replaces the word.
+- **No live session was waiting when the reader ran**, so the live check covers only that the
+  column stays away; the `waiting` path is held by tests built on the record the probe read.

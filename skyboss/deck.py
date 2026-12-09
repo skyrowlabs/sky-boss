@@ -5157,6 +5157,7 @@ def _row(
         "state": state,
         "state_parts": [[state, "sb.warn" if status == WAITING else "sb.accent" if status == "busy" else None]],
         "status": status,
+        "for": session.waiting_for if session and status == WAITING else "",
         "name": session.name if session else "",
         "up": ago((now - started).total_seconds()) if started else "",
         "cwd": session.cwd if session else "",
@@ -5390,7 +5391,7 @@ def queue_rows(
     return [with_jobs(row, parent_of, proc, now, jobs.get(row["id"])) for row in rows if row["id"] not in spawned]
 
 
-INLINE = ("where", "window", "state", "bg", "name", "up", "cwd")
+INLINE = ("where", "window", "state", "for", "bg", "name", "up", "cwd")
 HIDDEN = ("window_parts", "state_parts", "status", "primary", "pid", "id", "started", "jobs")
 
 
@@ -5401,7 +5402,9 @@ def view_of(rows: list[dict]) -> dict:
     those two words, and `unregister…` would be a different word. The primary's
     `*` is drawn in `window_parts`, so the window column is measured with it.
     """
-    columns = [describe(key, rows) for key in INLINE]
+    # `for` says why a tab waits, so it is drawn only when one does.
+    inline = [key for key in INLINE if key != "for" or any(r.get("for") for r in rows)]
+    columns = [describe(key, rows) for key in inline]
     for column in columns:
         if column["key"] == "window":
             column["max"] = max([column["max"]] + [marked_width(r["window"], r.get("primary")) for r in rows])
@@ -5411,7 +5414,7 @@ def view_of(rows: list[dict]) -> dict:
     return {
         "columns": columns,
         "details": [],
-        "hidden": list(HIDDEN),
+        "hidden": list(HIDDEN) + ([] if "for" in inline else ["for"]),
         "authored": True,
     }
 
@@ -5493,7 +5496,8 @@ def deck_queue(refresh: int | None, ticks: int | None, screen: bool, scope: str)
         sb deck queue --refresh 5
 
     An observe — a window may pin it. One row per deck window with its `claude`
-    pid and the registry's `status` word, `waiting` first; a window with no
+    pid and the registry's `status` word, `waiting` first, and `for` says why it
+    waits (`permission prompt`, `input needed`); a window with no
     record reads `unregistered`. Live sessions outside the deck follow. `bg`
     counts a session's sub-agents, the sessions it spawned, its shells and its
     Monitors (`2a 1c 1s 1m`); click a row to unfold them.

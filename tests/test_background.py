@@ -106,7 +106,8 @@ def test_every_deck_pane_is_padded_and_the_view_keeps_its_columns():
     job = background.Job("shell", "sleep 60", "3s").to_dict()
     filled = {**{key: "" for key in (*deck_.INLINE, *deck_.HIDDEN)}, **row(jobs=[job])}
     rows = deck_.unfolded([filled], {"abc"})
-    assert {column["key"] for column in deck_.view_of(rows)["columns"]} == set(deck_.INLINE)
+    # `for` is drawn only when a tab waits, and nothing here does.
+    assert {column["key"] for column in deck_.view_of(rows)["columns"]} == set(deck_.INLINE) - {"for"}
 
 
 def with_fd(proc, pid, target):

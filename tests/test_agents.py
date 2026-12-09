@@ -196,6 +196,24 @@ def test_a_null_status_draws_empty_and_raises_no_warning(tmp_path):
     assert scan.problems == []
 
 
+@pytest.mark.parametrize(
+    "status,reason,said",
+    [("waiting", "permission prompt", "permission prompt"), ("busy", "permission prompt", ""), ("waiting", None, "")],
+)
+def test_waiting_for_is_read_only_beside_waiting(tmp_path, status, reason, said):
+    proc = a_proc(tmp_path / "proc", 7)
+    a_record(tmp_path / "s", 7, status=status, waitingFor=reason)
+    assert Claude(directory=tmp_path / "s", proc=proc).scan().sessions[0].waiting_for == said
+
+
+def test_the_for_column_is_drawn_only_when_someone_waits():
+    quiet = rows_of([Session(provider="a", id="x")], at(0))
+    held = rows_of([Session(provider="a", id="x", status="waiting", waiting_for="input needed")], at(0))
+    assert "for" not in [c["key"] for c in view_of(quiet)["columns"]]
+    assert held[0]["for"] == "input needed"
+    assert [c["key"] for c in view_of(held)["columns"]][:4] == ["provider", "name", "status", "for"]
+
+
 def test_the_glob_ignores_everything_that_is_not_a_record(tmp_path):
     """`.key` files sit beside the JSON, and arrived after the spec was
     written. An internal format with no contract will do that again."""
@@ -288,7 +306,7 @@ def test_the_view_is_authored_and_hides_identity_without_dropping_it():
     view = view_of(rows)
     assert view["authored"] is True
     assert [c["key"] for c in view["columns"]] == ["provider", "name", "status", "up", "cwd"]
-    assert view["hidden"] == ["id", "pid", "started", "primary", "to", "claim"]
+    assert view["hidden"] == ["id", "pid", "started", "primary", "to", "for", "claim"]
     assert rows[0]["id"] == "x" and rows[0]["up"] == "1m"
 
 

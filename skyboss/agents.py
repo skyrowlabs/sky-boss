@@ -75,6 +75,9 @@ class Session:
     pid: int = 0
     # What a peer sends to so it reaches this session, whatever its name resolves to.
     to: str = ""
+    # The provider's own reason for `waiting` (`permission prompt`, `input needed`), empty
+    # otherwise. Part of `status`, not an extra: it never appears without it. [[command-deck]] round 27.
+    waiting_for: str = ""
 
 
 @dataclass
@@ -257,9 +260,18 @@ class Claude:
                     started=epoch_ms(record.get("startedAt")),
                     pid=pid,
                     to=f"uds:{record['messagingSocketPath']}" if record.get("messagingSocketPath") else "",
+                    waiting_for=waiting_for(record),
                 )
             )
         return out
+
+
+def waiting_for(record: dict) -> str:
+    """Why a `waiting` record waits, in Claude Code's words; empty for any other status or no reason."""
+    if record.get("status") != "waiting":
+        return ""
+    reason = record.get("waitingFor")
+    return " ".join(reason.split()) if isinstance(reason, str) else ""
 
 
 def peer_index(directory: Path | None = None) -> dict[tuple, str]:
@@ -393,7 +405,7 @@ def desktop(live: list[Session], store: Path | None, now: datetime) -> Desktop:
         seen.add(id(r))
         word = _desktop_word(r)
         if word and s.status != "busy":
-            out.sessions[i] = replace(s, status=word)
+            out.sessions[i] = replace(s, status=word, waiting_for=s.waiting_for if word == "waiting" else "")
 
     cutoff = now - PARKED_WINDOW
     parked = []
@@ -578,8 +590,10 @@ def _letter(n: int) -> str:
 # What the table draws, in order, and what it keeps but does not draw. Hidden
 # rather than dropped: a machine reading the envelope still gets the identity
 # and the pid. A view describes; it never filters.
-INLINE = ("provider", "name", "status", "claim", "up", "cwd")
+INLINE = ("provider", "name", "status", "for", "claim", "up", "cwd")
 HIDDEN = ("id", "pid", "started", "primary", "to")
+#: Columns drawn only when some row has a value: empty on every row is the common case.
+SPARSE = ("for", "claim")
 
 
 def rows_of(
@@ -598,6 +612,7 @@ def rows_of(
             **({"name_parts": [[s.name, None], [PRIMARY_MARK, "sb.accent"]]} if s.id in primary else {}),
             "primary": s.id in primary,
             "status": s.status,
+            "for": s.waiting_for,
             "claim": letters.get(s.id, ""),
             "up": ago((now - s.started).total_seconds()) if s.started else "",
             "cwd": s.cwd,
@@ -616,10 +631,11 @@ def view_of(rows: list[dict]) -> dict:
     out of the way. Widths still come from `skyboss/view.py`, or flex grows a
     second opinion. See [[table-views]] and [[schedule]] round 3.
 
-    `claim` is drawn only when some row has one: an empty column on every
-    agent table would spend width on the common case of no contention."""
-    inline = [k for k in INLINE if k != "claim" or any(r.get("claim") for r in rows)]
-    hidden = list(HIDDEN) + ([] if "claim" in inline else ["claim"])
+    `for` and `claim` are drawn only when some row has one: an empty column on
+    every agent table would spend width on the common case of nobody waiting
+    and no contention."""
+    inline = [k for k in INLINE if k not in SPARSE or any(r.get(k) for r in rows)]
+    hidden = list(HIDDEN) + [k for k in SPARSE if k not in inline]
     columns = [describe(key, rows) for key in inline]
     for column in columns:
         if column["key"] == "name" and any(r.get("primary") for r in rows):
