@@ -1,7 +1,7 @@
 pytest>=9.2.0
 
 # Starlette's TestClient refuses to import without it.
-httpx2>=2.17.0
+httpx2>=2.18.1
 
 # The canvas's session loop is async; pytest.ini sets asyncio_mode = auto.
 pytest-asyncio>=1.5.0
