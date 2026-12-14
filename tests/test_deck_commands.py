@@ -1026,11 +1026,12 @@ def test_d_marks_an_action_done_with_nothing_checked(operator):
 def ran(monkeypatch):
     run = Ran()
     monkeypatch.setattr(deck_.subprocess, "run", run)
+    monkeypatch.setattr(deck_.subprocess, "Popen", run.popen)
     return run
 
 
 class Ran:
-    """`subprocess.run`, recorded, exiting `code`."""
+    """`subprocess.run` and `Popen`, recorded, exiting `code` at once."""
 
     def __init__(self):
         self.calls, self.given, self.code = [], {}, 0
@@ -1039,6 +1040,21 @@ class Ran:
         self.calls.append((list(argv), cwd, env))
         self.given = given
         return deck_.subprocess.CompletedProcess(argv, self.code)
+
+    def popen(self, argv, cwd=None, env=None, **given):
+        self.calls.append((list(argv), cwd, env))
+        self.given = given
+        return Exited(self.code)
+
+
+class Exited:
+    """A `Popen` whose command has already ended with `returncode`."""
+
+    def __init__(self, returncode):
+        self.returncode = returncode
+
+    def poll(self):
+        return self.returncode
 
 
 def test_r_runs_the_command_shown_in_its_folder_and_a_clean_exit_closes_it(operator, ran, tmp_path):
@@ -1077,8 +1093,14 @@ def test_a_command_that_cannot_start_is_exit_127_in_words(monkeypatch):
     def missing(*a, **k):
         raise FileNotFoundError("no such file: make")
 
-    monkeypatch.setattr(deck_.subprocess, "run", missing)
+    monkeypatch.setattr(deck_.subprocess, "Popen", missing)
     assert deck_.run_action(todos_.Item("x", run=["make"])) == (127, "no such file: make")
+
+
+def test_q_stops_a_running_action_and_its_whole_group(monkeypatch):
+    monkeypatch.setattr(deck_.keys_, "reader", keys_from(None, "q"))
+    code, ended = deck_.run_action(todos_.Item("x", run=["sh", "-c", "sleep 30 & wait"]), wait=0.05)
+    assert (code, ended) == (-15, "stopped by the operator")
 
 
 # ============================================================================
