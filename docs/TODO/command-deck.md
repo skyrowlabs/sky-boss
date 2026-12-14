@@ -5,7 +5,7 @@ priority: medium
 category: surfaces
 agent_value: 3
 shelf_status: in-progress
-updated: 2026-12-09
+updated: 2026-12-14
 tags: [agents, act, tmux, surfaces]
 summary: Adds `sb deck`, a tmux session holding one window per agent, plus a queue of sessions waiting on the operator, read by both surfaces. It is the first surface built to act, and the long-term goal is that it fuses with the canvas.
 ---
@@ -14,7 +14,7 @@ summary: Adds `sb deck`, a tmux session holding one window per agent, plus a que
 
 > **Status**: 🟡 In progress
 > **Priority**: Medium. Round 27, built: a waiting tab says what it waits for, and a Claude Code mod is measured and not built. Round 26, built: a shortcuts overlay on M-/ and a two-part footer. Round 25, built: a profile is a set of agents, a session is a deck with its own state, and the launcher manages both.
-> **Updated**: 2026-12-09
+> **Updated**: 2026-12-14
 
 ## Problem
 
@@ -1853,3 +1853,12 @@ kept the TODOS pane's pid.
   `waiting`, and the Desktop overlay clears it when it replaces the word.
 - **No live session was waiting when the reader ran**, so the live check covers only that the
   column stays away; the `waiting` path is held by tests built on the record the probe read.
+
+### 2026-12-14: a `pr:` test reads the repo its merge names
+
+- **A merge row for another repo could never close.** `pr:<n>` read `gh pr view` in the row's
+  cwd, which defaults to the adding tab's repo, so a `--run "gh pr merge 28 --repo <other>"` row
+  stayed open reading *could not resolve to a PullRequest*, and `done` refuses an `--until` row.
+  Reported by the skyrow-workspace tab after a real merge.
+- **The test now takes `--repo`/`-R` from the `--run`** when it is a `gh` command, so the brief's
+  merge template works from any tab unchanged. `pushed:` and `gone:` still read git in the cwd.

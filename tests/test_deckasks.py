@@ -68,6 +68,19 @@ def test_a_merged_pr_closes_and_a_moved_head_reads_stale():
     assert not deckasks.observe("pr:49", ".", moved).note
 
 
+def test_a_pr_test_reads_the_repo_its_merge_names_not_the_rows_cwd():
+    merged = answers({"pr view 28 --repo o/other": (0, '{"state": "MERGED"}')})
+    run = deckasks.parse_run("gh pr merge 28 --repo o/other --merge")
+    assert deckasks.observe("pr:28", ".", merged, run).closed == "PR #28 merged"
+
+
+@pytest.mark.parametrize(
+    "run, repo", [("gh pr merge 1 -R o/r", "o/r"), ("gh pr merge 1 --repo=o/r", "o/r"), ("./x pr land --repo o/r", "")]
+)
+def test_only_a_gh_command_names_a_repo(run, repo):
+    assert deckasks.repo_of(deckasks.parse_run(run)) == repo
+
+
 def test_a_test_that_could_not_be_read_never_reads_as_open_and_good():
     assert deckasks.observe("pr:49", ".", answers({})).note.startswith("could not check")
 
