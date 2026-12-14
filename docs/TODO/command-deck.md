@@ -1862,3 +1862,13 @@ kept the TODOS pane's pid.
   Reported by the skyrow-workspace tab after a real merge.
 - **The test now takes `--repo`/`-R` from the `--run`** when it is a `gh` command, so the brief's
   merge template works from any tab unchanged. `pushed:` and `gone:` still read git in the cwd.
+
+### 2026-12-14: a running action can be stopped from its popup
+
+- **The popup was modal with no way out while its command ran** (#128, then again with a
+  `pr land --merge` row): that command waits on checks, and project-x PR #6's first pytest leg
+  took 29 minutes, so for that half hour the popup held the screen and every key went to the command.
+- **The command now runs in a process group of its own with no stdin**, and the popup keeps the
+  keys: `q` or Esc ends the whole group, TERM then KILL, and the row stays open. Ctrl-C does the
+  same. Checked on a real pty: the command and its background child are both gone.
+- **Does not do:** leave a command running after its popup closes. Nothing would watch it.

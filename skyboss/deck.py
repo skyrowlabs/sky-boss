@@ -27,6 +27,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
@@ -6245,13 +6246,40 @@ def _ask_action(lines: list[tuple[str, str]]) -> str:
     return action
 
 
-def run_action(item: todos_.Item) -> tuple[int, str]:
-    """Run the command in this popup, on its own terminal. Its exit code, and how it ended in words."""
+def run_action(item: todos_.Item, wait: float = keys_.TICK) -> tuple[int, str]:
+    """Run the command in this popup while q stops it. Its exit code, and how it ended in words.
+
+    The popup is modal, so the command must not be the only way out (#128): it runs in a
+    process group of its own with no stdin, and the popup keeps the keys.
+    """
     try:
-        code = subprocess.run(item.run, cwd=item.cwd or None, env=child_env(), check=False).returncode
+        child = subprocess.Popen(
+            item.run, cwd=item.cwd or None, env=child_env(), stdin=subprocess.DEVNULL, process_group=0
+        )
     except OSError as exc:
         return 127, str(exc)
-    return code, f"exit {code}"
+    click.echo("running · q stops it\n")
+    try:
+        with keys_.reader() as wait_for:
+            while child.poll() is None:
+                if keys_.leaves(wait_for(wait)):
+                    return _stop(child), "stopped by the operator"
+    except KeyboardInterrupt:
+        return _stop(child), "stopped by the operator"
+    return child.returncode, f"exit {child.returncode}"
+
+
+def _stop(child: subprocess.Popen) -> int:
+    """End `child`'s whole group, which a command's own children share: TERM, then KILL."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(child.pid, sig)
+            return child.wait(timeout=5)
+        except ProcessLookupError:
+            return child.wait()
+        except subprocess.TimeoutExpired:
+            continue
+    return child.wait()
 
 
 @deck_decide.command(name="act", hidden=True)
