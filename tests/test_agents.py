@@ -538,7 +538,7 @@ NOW = datetime(2026, 12, 7, tzinfo=timezone.utc)
 HOUR_MS = 3_600_000
 
 
-def a_desktop(store, name: str, hours_ago: float = 1, extra: dict | None = None, **over: object):
+def a_desktop(store, name: str, hours_ago: float = 1, extra: dict | None = None, now=NOW, **over: object):
     folder = store / "acct" / "org"
     folder.mkdir(parents=True, exist_ok=True)
     record = {
@@ -547,7 +547,7 @@ def a_desktop(store, name: str, hours_ago: float = 1, extra: dict | None = None,
         "title": name,
         "cwd": f"/src/{name}",
         "isArchived": False,
-        "lastActivityAt": int(NOW.timestamp() * 1000 - hours_ago * HOUR_MS),
+        "lastActivityAt": int(now.timestamp() * 1000 - hours_ago * HOUR_MS),
     }
     record.update(extra or {}, **over)
     (folder / f"local_{name}.json").write_text(json.dumps(record))
@@ -607,7 +607,9 @@ def test_the_command_draws_parked_rows_without_a_claim(tmp_path, monkeypatch):
     monkeypatch.setenv("SB_CLAUDE_DESKTOP", str(tmp_path))
     monkeypatch.setattr("skyboss.agents.providers", lambda: [Fake("claude")])
     monkeypatch.setattr("skyboss.agents.git_common_dir", lambda cwd: "/one/repo")
-    a_desktop(tmp_path, "a", hours_ago=1)
-    a_desktop(tmp_path, "b", hours_ago=1)
+    # The command reads the real clock, so the records are dated from it too.
+    now = datetime.now(timezone.utc)
+    a_desktop(tmp_path, "a", hours_ago=1, now=now)
+    a_desktop(tmp_path, "b", hours_ago=1, now=now)
     envelope = json.loads(CliRunner().invoke(cli, ["--json", "agents"]).stdout)
     assert [(r["status"], r["claim"]) for r in envelope["data"]] == [("parked", ""), ("parked", "")]

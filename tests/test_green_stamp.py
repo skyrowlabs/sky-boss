@@ -178,7 +178,7 @@ def stamping(repo, monkeypatch):
 def test_a_clean_tree_is_stamped(stamping):
     tree = _git(stamping, "rev-parse", "HEAD^{tree}")
     assert green_stamp.clean_tree() == tree
-    green_stamp.record(tree)
+    green_stamp.record(green_stamp.snapshot())
     assert green_stamp.stamp_path(tree).exists()
 
 
@@ -190,10 +190,37 @@ def test_uncommitted_work_is_no_clean_tree(stamping, name):
 
 def test_a_tree_that_changed_during_the_run_is_not_stamped(stamping, capsys):
     tree = _git(stamping, "rev-parse", "HEAD^{tree}")
+    start = green_stamp.snapshot()
     (stamping / "file.txt").write_text("a gate rewrote this", encoding="utf-8")
-    green_stamp.record(tree)
+    green_stamp.record(start)
     assert not green_stamp.stamp_path(tree).exists()
-    assert "Not stamped" in capsys.readouterr().err
+    assert "uncommitted changes" in capsys.readouterr().err
+
+
+def test_a_commit_during_the_run_says_two_trees_were_graded_and_stamps_neither(stamping, capsys):
+    start = green_stamp.snapshot()
+    assert start.tree is not None
+    _commit(stamping, "committed mid-run")
+    green_stamp.record(start)
+    green_stamp.say_if_moved(start)
+    err = capsys.readouterr().err
+    assert not green_stamp.stamp_path(start.tree).exists()
+    assert "HEAD's files changed" in err and "a mix of two trees; re-run" in err
+
+
+def test_a_head_move_that_kept_the_files_says_so_and_still_stamps(stamping, capsys):
+    start = green_stamp.snapshot()
+    assert start.tree is not None
+    _git(stamping, "commit", "-q", "--allow-empty", "-m", "empty")
+    green_stamp.record(start)
+    green_stamp.say_if_moved(start)
+    assert green_stamp.stamp_path(start.tree).exists()
+    assert "the files did not" in capsys.readouterr().err
+
+
+def test_a_still_head_says_nothing(stamping, capsys):
+    green_stamp.say_if_moved(green_stamp.snapshot())
+    assert capsys.readouterr().err == ""
 
 
 @pytest.fixture

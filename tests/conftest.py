@@ -105,6 +105,15 @@ def _never_the_network(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
 
 
 @pytest.fixture(autouse=True)
+def _never_the_shells_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop inherited `IDENTITY_KEYS`: the shell refuses them, and a test is about the tree, not your shell."""
+    from scripts.paths import IDENTITY_KEYS
+
+    for name in IDENTITY_KEYS:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _never_a_forbidden_local_service(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep every test, in every suite, off the loopback ports `tests/guards.py` forbids."""
     from tests.guards import refuse_forbidden_loopback

@@ -145,3 +145,28 @@ def test_no_python_setting_of_the_callers_reaches_a_step(monkeypatch):
     monkeypatch.setenv("PYTHONSAFEPATH", "1")
     job = rs.Job("nightly.yml", "a", [rs.Step("read", "run", script='test -z "${PYTHONSAFEPATH:-}"\n')])
     assert rs.rehearse(job, keep=False, ref="HEAD") == "passed"
+
+
+def test_only_a_coverage_report_is_kept_and_it_outlives_the_worktree(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    (work / "tmp").mkdir(parents=True)
+    (work / "tmp" / "cov.xml").write_text('<?xml version="1.0" ?>\n<coverage line-rate="0.5">', encoding="utf-8")
+    (work / "tmp" / "junit-unit.xml").write_text("<testsuites/>", encoding="utf-8")
+    monkeypatch.setattr(rs, "KEPT", tmp_path / "kept")
+    kept = rs.keep_coverage(rs.Job("coverage-nightly.yml", "coverage", []), work)
+    assert kept == [tmp_path / "kept" / "coverage-nightly" / "coverage" / "cov.xml"] and kept[0].exists()
+
+
+def test_the_kept_report_is_named_with_the_jobs_own_ratchet_call(tmp_path, capsys):
+    call = "python scripts/check_coverage_budget.py --suite scheduled || s=$?"
+    ratchet = rs.Step("Coverage ratchet", "run", script=call)
+    rs.say_kept(rs.Job("n.yml", "coverage", [ratchet]), [tmp_path / "cov.xml"], "failed")
+    said = capsys.readouterr().err
+    assert "from a run that failed" in said
+    assert "check_coverage_budget.py --suite scheduled --xml" in said and "--update" in said
+
+
+def test_the_shipped_nightly_names_a_ratchet_the_rehearsal_can_quote():
+    jobs = rs.plan(ROOT / ".github" / "workflows" / "coverage-nightly.yml")
+    calls = [m.group(0) for job in jobs for s in job.steps if (m := rs._RATCHET.search(s.script))]
+    assert calls == ["scripts/check_coverage_budget.py --suite scheduled"], calls

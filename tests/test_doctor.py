@@ -14,6 +14,7 @@ pytestmark = [pytest.mark.unit]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import holds  # noqa: E402
 from scripts.check_coverage_budget import runners  # noqa: E402
 from scripts.paths import GITHUB_DIR  # noqa: E402
 from tests.shell import module  # noqa: E402
@@ -403,3 +404,37 @@ def test_a_second_top_level_summarize_is_worth_a_look():
     assert fact.state == doctor.CAUTION and "scripts/checks/run.py" in fact.detail
     nested = {"c.py": "class C:\n    def summarize(self):\n        return 0\n"}
     assert doctor.second_aggregators(nested).state == doctor.OK
+
+
+def _dist(name, version, where, plugin=False):
+    return doctor.Dist(name, version, Path(where), plugin)
+
+
+def test_a_system_pytest_plugin_the_venv_also_installs_is_named_first(tmp_path):
+    venv = tmp_path / "venv"
+    dists = [
+        _dist("anyio", "4.16.0", "/usr/lib/py", plugin=True),
+        _dist("pluggy-extra", "1.0", "/usr/lib/py", plugin=True),
+        _dist("anyio", "4.14.2", venv / "lib"),
+        _dist("click", "8.0", "/usr/lib/py"),
+    ]
+    fact = doctor.system_pytest_plugins(venv, "include-system-site-packages = true\n", dists)
+    assert fact.state == doctor.CAUTION
+    assert fact.detail.index("anyio 4.16.0 here and 4.14.2") < fact.detail.index("pluggy-extra")
+    assert "click" not in fact.detail
+
+
+def test_a_venv_that_sees_no_system_packages_asks_nothing(tmp_path):
+    dists = [_dist("anyio", "4.16.0", "/usr/lib/py", plugin=True)]
+    off = doctor.system_pytest_plugins(tmp_path, "include-system-site-packages = false\n", dists)
+    assert off.state == doctor.NOT_APPLICABLE
+    assert doctor.system_pytest_plugins(tmp_path, None, dists).state == doctor.NOT_APPLICABLE
+    assert doctor.system_pytest_plugins(tmp_path, "include-system-site-packages = true\n", []).state == doctor.OK
+
+
+def test_each_hold_condition_is_a_fact_that_never_fails() -> None:
+    answers = [holds.LIFT, holds.HELD, holds.UNASKED, holds.PERSON]
+    facts = doctor.release_conditions([holds.Verdict(f"a:{s}", "c", s, "why", "box") for s in answers])
+    assert [f.state for f in facts] == [doctor.CAUTION, doctor.OK, doctor.UNKNOWN, doctor.CAUTION]
+    assert all(" on box: " in f.detail for f in facts) and doctor.PROBLEM not in {f.state for f in facts}
+    assert [f.state for f in doctor.release_conditions([])] == [doctor.NOT_APPLICABLE]

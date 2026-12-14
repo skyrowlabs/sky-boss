@@ -249,19 +249,29 @@ PRESENT_TENSE = {
 FOREIGN: tuple = ()
 
 
+#: **Variables that name which tree or stack a command acts on.** An exported one
+#: outranks this tree's `.env`, so the shell refuses when an inherited key
+#: disagrees with this tree; `scripts/identity.py` holds the rule. Empty checks
+#: nothing. **Add yours as an append**, between the two frozen rules at the end of
+#: this section:
+#:
+#:     IDENTITY_KEYS += ("COMPOSE_PROJECT_NAME",)
+IDENTITY_KEYS: tuple = ()
+
+
 def is_foreign(rel: str | Path) -> bool:
     """Whether a root-relative path is inside a subtree `FOREIGN` names."""
     posix = Path(rel).as_posix()
     return any(posix == entry or posix.startswith(entry.rstrip("/") + "/") for entry in FOREIGN)
 
 
-# ── Extending NARRATIVE, PRESENT_TENSE and FOREIGN ───────────────────────────
+# ── Extending NARRATIVE, PRESENT_TENSE, FOREIGN and IDENTITY_KEYS ────────────
 #
-# **Put every append to NARRATIVE, PRESENT_TENSE and FOREIGN, and every comment
-# you write about them, in the space between the two frozen rules at the bottom
-# of this block** — below `Nothing below this line is skeletor's`, above
+# **Put every append to NARRATIVE, PRESENT_TENSE, FOREIGN and IDENTITY_KEYS, and
+# every comment you write about them, in the space between the two frozen rules
+# at the bottom of this block** — below `Nothing below this line is skeletor's`, above
 # `Skeletor's again below this line` — not directly under this heading. All
-# three constants are defined above, so every spelling reaches from there.
+# four constants are defined above, so every spelling reaches from there.
 #
 # skeletor renders nothing in that space, ever. That is the whole mechanism: a
 # three-way merge collides when two changes land at one insertion point, and an

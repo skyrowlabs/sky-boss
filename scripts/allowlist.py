@@ -71,10 +71,10 @@ def read(path: Path) -> dict[str, str]:
         # spelling that got past this. `_ENTRY` needs a space after the colon,
         # so `key:` alone never matched and the rule above looked enforced —
         # but a quoted-empty or quoted-whitespace reason matched, survived
-        # `.strip("\"'")` as `""`, and was honoured as a decision nobody wrote.
+        # unquoting as `""`, and was honoured as a decision nobody wrote.
         # A blank reason is not a shorter reason; it is the absence the
         # docstring says to drop, wearing punctuation.
-        reason = match.group(2).strip().strip("\"'").strip()
+        reason = unquote(match.group(2).strip()).strip()
         if not reason:
             continue
         key = match.group(1).strip()
@@ -86,6 +86,18 @@ def read(path: Path) -> dict[str, str]:
     return out
 
 
+def unquote(value: str) -> str:
+    """`value` without ONE matched pair of surrounding quotes; `\\"` and `\\\\` decoded inside `"…"`.
+
+    Stripping every quote at both ends ate the closing quote of a shell
+    `releases_when` condition that ends in one (dream-doll).
+    """
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        inner = value[1:-1]
+        return re.sub(r'\\(["\\])', r"\1", inner) if value[0] == '"' else inner
+    return value
+
+
 def stale(entries: dict[str, str], still_needed: Callable[[str], str | None]) -> list[str]:
     """Entries that no longer need to exist, as ready-to-print findings.
 
@@ -95,6 +107,36 @@ def stale(entries: dict[str, str], still_needed: Callable[[str], str | None]) ->
     the entry was exempting.
     """
     return [f"{key}: allowlisted, but {why}" for key in sorted(entries) if (why := still_needed(key)) is not None]
+
+
+#: The last key segment that gives the entry before it a release condition:
+#: `path:label:releases_when: "<command>"`, a reserved segment as `:anchor` is.
+RELEASES_WHEN = "releases_when"
+#: The one literal condition: the entry waits on a person's ruling, not a command.
+RULING = "ruling"
+
+
+def conditions(entries: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    """`(entries, {key: release condition})`, with each `key:releases_when` moved to the second map.
+
+    For holds `stale()` cannot decide (an open PR, an override, an upstream
+    release, a ruling); an entry with no condition is permanent until deleted.
+    """
+    rest: dict[str, str] = {}
+    found: dict[str, str] = {}
+    for key, value in entries.items():
+        held, sep, last = key.rpartition(":")
+        if sep and held and last == RELEASES_WHEN:
+            found[held] = value
+        else:
+            rest[key] = value
+    return rest, found
+
+
+def unconditioned(entries: dict[str, str]) -> list[str]:
+    """Conditions whose key is not itself an entry, so they release nothing."""
+    rest, found = conditions(entries)
+    return sorted(key for key in found if key not in rest)
 
 
 #: The sentence every consumer prints when it reports a stale entry. One copy,

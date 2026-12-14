@@ -13,6 +13,8 @@ composite action is expanded, `$GITHUB_PATH` and `$GITHUB_ENV` carry to later
 steps, and each `run:` step runs under `bash -eo pipefail` with the job's env.
 Anything else stops the job and is reported as not rehearsed. A job that stopped
 is never reported as passing, and a run that rehearsed nothing exits 3, no subject.
+A coverage report a job writes under `tmp/` is copied to `tmp/rehearsed/` and named,
+with the job's own ratchet call; recording it with `--update` stays your act.
 
 Usage:  python scripts/rehearse_scheduled.py [--plan] [--workflow FILE] [--keep]
 """
@@ -36,7 +38,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.output import EXIT_NO_SUBJECT, EXIT_REFUSED, detail, fail, item, no_subject, ok, step, warn  # noqa: E402
-from scripts.paths import PROJECT_ROOT  # noqa: E402
+from scripts.paths import PROJECT_ROOT, TMP_DIR  # noqa: E402
 from scripts.tempdirs import exit_on_signal, owned_tempdir, sweep_dead  # noqa: E402
 
 #: A rehearsal's scratch directory: its worktree, its venv and its step scripts.
@@ -56,6 +58,11 @@ TAIL = 40
 
 #: The files a runner gives each step, as the env name a step writes through.
 RUNNER_FILES = ("GITHUB_PATH", "GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")
+
+#: Where a rehearsal's coverage report is copied, so it outlives the worktree.
+KEPT = TMP_DIR / "rehearsed"
+#: The ratchet call a job makes, so the printed command names the job's own key.
+_RATCHET = re.compile(r"scripts/check_coverage_budget\.py(?:[ \t]+--suite[ \t]+[^\s|;&]+)*")
 
 _EVENT_TEST = re.compile(r"^github\.event_name\s*(==|!=)\s*'([^']*)'$")
 _INPUT = re.compile(r"\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}")
@@ -273,6 +280,15 @@ def parse_github_env(text: str) -> dict:
     return found
 
 
+def runner_defaults(work: Path) -> dict[str, str]:
+    """The runner's default variables that code branches on, for both imitations of a job.
+
+    `CI` alone is not the runner: rich reads `GITHUB_ACTIONS` at import and drew
+    escape codes into usage errors on CI only, red for three days (sky.boss).
+    """
+    return {"CI": "true", "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux", "GITHUB_WORKSPACE": str(work)}
+
+
 def _clean_env(venv: Path | None, work: Path) -> dict:
     """The caller's environment without this checkout's interpreter in it.
 
@@ -286,13 +302,39 @@ def _clean_env(venv: Path | None, work: Path) -> dict:
     if venv:
         keep.insert(0, str(venv / "bin"))
         env["VIRTUAL_ENV"] = str(venv)
-    env.update({"PATH": os.pathsep.join(keep), "CI": "true", "GITHUB_WORKSPACE": str(work)})
+    env.update({"PATH": os.pathsep.join(keep), **runner_defaults(work)})
     return env
 
 
 def _show_tail(output: str) -> None:
     for text in output.rstrip().splitlines()[-TAIL:]:
         detail(text)
+
+
+def keep_coverage(job: Job, work: Path) -> list[Path]:
+    """Copy each coverage report the job wrote under its `tmp/` to `tmp/rehearsed/<workflow>/<job>/`.
+
+    A report is any `tmp/*.xml` whose root is `<coverage`, so no file name is assumed.
+    """
+    kept = []
+    for xml in sorted((work / "tmp").glob("*.xml")) if (work / "tmp").is_dir() else []:
+        if "<coverage" not in xml.read_text(encoding="utf-8", errors="replace")[:1000]:
+            continue
+        dest = KEPT / Path(job.workflow).stem / job.id / xml.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(xml, dest)
+        kept.append(dest)
+    return kept
+
+
+def say_kept(job: Job, kept: list[Path], verdict: str) -> None:
+    """Name each kept report and the job's own ratchet call; recording a baseline stays a separate act."""
+    ratchet = next((m.group(0) for s in job.steps if (m := _RATCHET.search(s.script))), None)
+    for path in kept:
+        rel = path.relative_to(PROJECT_ROOT) if path.is_relative_to(PROJECT_ROOT) else path
+        detail(f"kept {rel}" + ("" if verdict == "passed" else f", from a run that {verdict}"))
+        if ratchet:
+            detail(f"  compare: python {ratchet} --xml {rel}; add --update to record it as the baseline")
 
 
 def rehearse(job: Job, keep: bool, ref: str) -> str:
@@ -305,10 +347,12 @@ def rehearse(job: Job, keep: bool, ref: str) -> str:
     path_added: list[str] = []
     env_added: dict = {}
     checked_out = False
+    outcome = "was interrupted"
     try:
         for number, s in enumerate(job.steps, 1):
             if s.kind == "stop":
-                return "passed"
+                outcome = "passed"
+                return outcome
             if s.kind == "checkout":
                 step(s.label)
                 add = ["git", "worktree", "add", "--detach", "-q", str(work), ref]
@@ -342,9 +386,13 @@ def rehearse(job: Job, keep: bool, ref: str) -> str:
             if done.returncode:
                 fail(f"{job.workflow} › {job.id}: `{s.label}` exited {done.returncode}")
                 _show_tail(done.stdout)
-                return "failed"
-        return "passed"
+                outcome = "failed"
+                return outcome
+        outcome = "passed"
+        return outcome
     finally:
+        if checked_out:
+            say_kept(job, keep_coverage(job, work), outcome)
         if keep:
             detail(f"kept: {scratch}")
         else:

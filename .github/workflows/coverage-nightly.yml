@@ -7,7 +7,8 @@ name: Nightly Coverage
 # Nothing on the integration branch reaches a user until a release, so a check
 # belongs on a nightly or on the release train unless its cost GROWS before then.
 #
-# It must set up the way ci.yml does — see check_workflow_drift.py, which holds
+# It must set up the way ci.yml does — see check_workflow_drift.py (from the
+# `governed` tier), which holds
 # every job that runs pytest to the steps a suite needs. The bug that check
 # exists for was exactly this workflow missing a setup step that ci.yml had, so
 # three tests failed every run for two days and had never once been green, while
@@ -127,5 +128,12 @@ jobs:
           python scripts/check_skip_budget.py --suite unit --junit tmp/junit-unit.xml
           python scripts/check_skip_budget.py --suite integration --junit tmp/junit-integration.xml
 
+      # SCAFFOLD-OPTIONAL scripts/check_workflow_drift.py
+      # The drift check ships from `governed`; a `core` tree runs this nightly without it.
       - name: Workflow drift
-        run: python scripts/check_workflow_drift.py
+        run: |
+          if [ -f scripts/check_workflow_drift.py ]; then
+            python scripts/check_workflow_drift.py
+          else
+            echo "no scripts/check_workflow_drift.py in this tree, so no drift to check"
+          fi

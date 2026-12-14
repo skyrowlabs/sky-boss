@@ -15,9 +15,11 @@ pyyaml>=6.0.4
 pytest>=9.2.0
 pytest-timeout>=2.4.0
 pytest-cov>=7.1.0
+# `test clock-ahead` moves the clock with it; without it that command has no subject.
+time-machine>=2.14
 
 flake8==7.5.0
-black==26.10.1
+black==26.12.0
 isort==9.0.2
 pyright==1.1.414
 pre-commit>=4.7.0

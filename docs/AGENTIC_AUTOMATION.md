@@ -164,20 +164,23 @@ worse than a finding nobody acted on.
 ## Which agent runs the triage stage
 
 The collection stage is deterministic Python with no dependencies. Only triage
-shells out, through one argv template:
+shells out. The default, and the only invocation tested here, reads the prompt
+on stdin:
 
 ```bash
-# the default, and the only invocation tested here
-SB_AGENT_CMD='claude -p {prompt} --permission-mode acceptEdits --output-format json'
+claude -p --permission-mode acceptEdits --output-format json
 ```
 
 `--output-format json` is what puts `cost_usd`, `num_turns` and `tokens` on each
 ledger row. An agent that prints anything else still runs; its rows carry
 `null` there, which reads as "not measured" rather than as free.
 
-`{prompt}` is replaced with the whole prompt and the argv is executed directly,
-never through a shell — so `codex exec {prompt}` and
-`aider --yes --message={prompt}` both work as shapes.
+An override is an argv template in `SB_AGENT_CMD`. `{prompt}` is
+replaced with the whole prompt and the argv is executed directly, never through a
+shell, so `codex exec {prompt}` and `aider --yes --message={prompt}` both work as
+shapes. One argument holds at most 128 KiB on Linux, so a longer prompt is
+declined for an override; the default has no such limit. A collection over
+200,000 characters is declined for either, rather than cut mid-JSON.
 
 **There is deliberately no table of supported agents.** Nothing in this
 repository can test one, and an adapter that is subtly wrong fails unattended at

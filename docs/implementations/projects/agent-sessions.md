@@ -15,7 +15,7 @@ key_files: [skyboss/agents.py, tests/test_agents.py, skyboss/__init__.py, skybos
 
 > **Status**: 🟡 In progress — round 3, the `agents` screen
 > **Priority**: Medium — the second tower screen
-> **Updated**: 2026-10-17
+> **Updated**: 2026-12-07
 
 ## Why
 

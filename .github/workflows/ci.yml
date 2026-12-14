@@ -180,6 +180,18 @@ jobs:
           python scripts/check_source_doc_refs.py
           python scripts/check_output_discipline.py
 
+      - name: Comment budget
+        # Exit 3 is no subject: no Python or JS/TS of this tree's own yet, only
+        # the template's. A notice, not a red job on a fresh scaffold.
+        run: |
+          status=0
+          python scripts/check_comment_budget.py || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "::notice::no comment-budget subject: nothing of this tree's own to count"
+            exit 0
+          fi
+          exit "$status"
+
       # The `commit-msg` hook, applied to the range this event carries. The hook
       # binds whoever ran `pre-commit install`; this binds everyone else, which
       # is the whole reason it is here rather than only in `check pre-push`.

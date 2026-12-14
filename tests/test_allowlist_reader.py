@@ -108,3 +108,17 @@ def test_a_key_written_twice_is_refused(tmp_path):
     """A template entry and the adopter's copy of it merge clean; the last reason won in silence."""
     with pytest.raises(ValueError, match="written twice"):
         _read(tmp_path, f"{REAL}\n{REAL_KEY}: the adopter's own reason")
+
+
+@pytest.mark.parametrize(
+    "written, reason",
+    [
+        ('''"test -f 'done'"''', "test -f 'done'"),
+        ("""'grep -q "x" f'""", 'grep -q "x" f'),
+        (r'''"grep -q \"x\" f"''', 'grep -q "x" f'),
+        ("plain words", "plain words"),
+    ],
+)
+def test_one_pair_of_quotes_comes_off_and_a_condition_ending_in_one_survives(tmp_path, written, reason):
+    """A shell `releases_when` condition may end in a quote; only the wrapping pair goes."""
+    assert _read(tmp_path, f"key:releases_when: {written}\n") == {"key:releases_when": reason}

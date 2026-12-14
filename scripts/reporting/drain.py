@@ -188,6 +188,7 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
     step(f"{job.key}: #{issue.number} on {work_branch}")
     ran = shellout.run(
         argv,
+        input=agent_runner.agent_stdin(prompt),
         cwd=str(PROJECT_ROOT),
         capture_output=True,
         text=True,

@@ -179,6 +179,7 @@ def _migrate(pr: dict, finish, spent: dict, base_branch: str) -> int:
     step(f"{job.key}: #{number} on {work_branch}")
     ran = shellout.run(
         argv,
+        input=agent_runner.agent_stdin(prompt),
         cwd=str(PROJECT_ROOT),
         capture_output=True,
         text=True,

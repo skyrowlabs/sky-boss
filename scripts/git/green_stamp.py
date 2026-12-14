@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 from scripts.output import detail, warn
 from scripts.paths import PROJECT_ROOT
@@ -30,12 +31,50 @@ def clean_tree() -> str | None:
     return _git("rev-parse", "HEAD^{tree}")
 
 
+class Snapshot(NamedTuple):
+    """Where the checkout stood when a run began: `HEAD`, `HEAD^{tree}`, and whether nothing sat beside it."""
+
+    head: str | None
+    tree: str | None
+    clean: bool
+
+
+def snapshot() -> Snapshot:
+    return Snapshot(_git("rev-parse", "HEAD"), _git("rev-parse", "HEAD^{tree}"), _git("status", "--porcelain") == "")
+
+
+def moved(start: Snapshot) -> tuple[bool, str] | None:
+    """`(files_moved, line)` when HEAD moved since `start`, otherwise `None`.
+
+    A tree that moved graded a mix of two trees, red or green (jam-sense); one
+    that did not, an empty commit or a reword, graded one tree.
+    """
+    now = snapshot()
+    if start.head is None or now.head is None or now.head == start.head:
+        return None
+    span = f"HEAD moved {start.head[:12]}→{now.head[:12]} during this run"
+    if now.tree != start.tree:
+        return True, f"{span}, and its files with it: this run graded a mix of two trees; re-run."
+    return False, f"{span}; the files did not, so the run graded one tree."
+
+
+def say_if_moved(start: Snapshot) -> None:
+    found = moved(start)
+    if found is not None:
+        (warn if found[0] else detail)(found[1])
+
+
 def stamp_path(tree: str) -> Path:
     return PROJECT_ROOT / (_git("rev-parse", "--git-common-dir") or ".git") / STAMPS / tree
 
 
-def record(tree: str | None) -> None:
-    """Stamp `tree`, the clean tree the gates started on, if the checkout still is that tree."""
+def record(start: Snapshot) -> None:
+    """Stamp the tree the gates started on, if it was clean then and the checkout still is that tree."""
+    found = moved(start)
+    if found is not None and found[0]:
+        detail("Not stamped: HEAD's files changed during the run, so it graded no one commit.")
+        return
+    tree = start.tree if start.clean else None
     if tree is None or clean_tree() != tree:
         detail("Not stamped: the checkout had uncommitted changes, so this run proves nothing about a commit.")
         return
