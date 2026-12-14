@@ -97,13 +97,27 @@ def _said(answer: subprocess.CompletedProcess) -> str:
     return said.splitlines()[0][:80] if said else f"exit {answer.returncode}"
 
 
-def observe(until: str, cwd: str, reader: Reader = read) -> Seen:
+def repo_of(run: list[str]) -> str:
+    """The `--repo`/`-R` a `gh` command names, else "": a PR test reads that repo, not the row's cwd."""
+    if run[:1] != ["gh"]:
+        return ""
+    for i, word in enumerate(run):
+        if word in ("--repo", "-R") and i + 1 < len(run):
+            return run[i + 1]
+        if word.startswith("--repo="):
+            return word.removeprefix("--repo=")
+    return ""
+
+
+def observe(until: str, cwd: str, reader: Reader = read, run: list[str] | None = None) -> Seen:
     """What `until` finds now. Nothing set means the action is still open and still good."""
     match = UNTIL.match(until)
     if match is None:
         return Seen(unknown=f"no such test {until!r}")
     if match["pr"]:
-        answer = reader(["gh", "pr", "view", match["pr"], "--json", "state,headRefOid"], cwd)
+        repo = repo_of(run or [])
+        where = ["--repo", repo] if repo else []
+        answer = reader(["gh", "pr", "view", match["pr"], *where, "--json", "state,headRefOid"], cwd)
         if answer.returncode != 0:
             return Seen(unknown=_said(answer))
         try:
@@ -139,7 +153,7 @@ def sweep_actions(session: str, agent: str, reader: Reader = read) -> int:
     for item in todo.items:
         if item.done or item.kind != todos_.ACTION or not item.until:
             continue
-        seen = observe(item.until, item.cwd, reader)
+        seen = observe(item.until, item.cwd, reader, item.run)
         if seen.closed:
             item.done, item.closed, item.ruling, item.untold = True, todos_.now_iso(), seen.closed, True
             item.state = ""

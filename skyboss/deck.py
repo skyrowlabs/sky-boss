@@ -6278,7 +6278,7 @@ def deck_decide_act(agent: str, n: int) -> None:
     item = todo.items[n - 1]
     if item.done or item.kind != todos_.ACTION:
         raise click.ClickException(f"{agent}'s item {n} is not an open action")
-    seen = deckasks.observe(item.until, item.cwd) if item.until else deckasks.Seen()
+    seen = deckasks.observe(item.until, item.cwd, run=item.run) if item.until else deckasks.Seen()
     if seen.closed:
         deckasks.sweep_actions(config.session, agent)
         click.echo(f"already done: {seen.closed}")
@@ -6289,7 +6289,7 @@ def deck_decide_act(agent: str, n: int) -> None:
     if choice != "r":
         return
     code, ended = run_action(item)
-    after = deckasks.observe(item.until, item.cwd) if item.until else deckasks.Seen()
+    after = deckasks.observe(item.until, item.cwd, run=item.run) if item.until else deckasks.Seen()
     if after.closed or (code == 0 and not item.until):
         how = after.closed or f"ran, {ended}, nothing checked it"
         todos_.close_action(config.session, agent, n, how)
