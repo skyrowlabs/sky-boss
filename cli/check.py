@@ -15,7 +15,7 @@ import sys
 import click
 
 from scripts.gates import DOCS_GATES, PRE_PUSH_GATES, Gate
-from scripts.git.green_stamp import clean_tree, record
+from scripts.git.green_stamp import record, say_if_moved, snapshot
 from scripts.output import EXIT_NO_SUBJECT, EXIT_REFUSED
 from scripts.paths import TMP_DIR
 from scripts.yaml_text import read_uncommented
@@ -27,8 +27,11 @@ SMOKE_EXECUTES = True
 
 
 @click.group()
-def check() -> None:
+@click.pass_context
+def check(ctx: click.Context) -> None:
     """Validation gates — lint, docs, types, and the pre-push bundle."""
+    start = snapshot()
+    ctx.call_on_close(lambda: say_if_moved(start))
 
 
 @check.command()
@@ -308,10 +311,12 @@ def pre_push(quick: bool) -> None:
     `ci.yml` and from this function, and fails when a gate is in neither.
     """
     _say_if_interpreter_differs()
-    tree = clean_tree()
+    start = snapshot()
     results = [
         ("lint", _lint()),
         ("output discipline", script("scripts/check_output_discipline.py")),
+        # Exit 3 is a fresh tree with nothing of its own to count, so it is declared.
+        ("comment budget", Declared(script("scripts/check_comment_budget.py"))),
         ("docs", _docs()),
         # No `--range`, which now means everything not yet on the upstream —
         # the set this push will send, and therefore the set CI will check.
@@ -340,7 +345,7 @@ def pre_push(quick: bool) -> None:
     code = summarize(results)
     # What scripts/hooks/pre-push reads: a push to a protected branch needs this.
     if code == 0 and not quick:
-        record(tree)
+        record(start)
     sys.exit(code)
 
 

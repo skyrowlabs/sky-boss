@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 from scripts.paths import GITHUB_DIR, PROJECT_ROOT, TMP_DIR
-from scripts.rehearse_scheduled import _runner_files, _take, parse_github_env
+from scripts.rehearse_scheduled import _runner_files, _take, parse_github_env, runner_defaults
 
 CI = GITHUB_DIR / "workflows" / "ci.yml"
 UNIT_SETUP = "./.github/actions/unit-setup"
@@ -128,11 +128,12 @@ def find_interpreter(version: str) -> str | None:
     return found if (said.stdout or said.stderr).split()[-1].startswith(version) else None
 
 
-def environment(venv: Path, job: dict) -> dict[str, str]:
-    """This host's environment, as the runner's would differ: the venv first, no PYTHONPATH."""
+def environment(venv: Path, job: dict, root: Path = PROJECT_ROOT) -> dict[str, str]:
+    """This host's environment, as the runner's would differ: the venv first, no PYTHONPATH, the runner's defaults."""
     env = {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
+    env.update(runner_defaults(root))
     env.update(job_env(job))
-    env.update({"VIRTUAL_ENV": str(venv), "PATH": f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}", "CI": "true"})
+    env.update({"VIRTUAL_ENV": str(venv), "PATH": f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"})
     return env
 
 
@@ -149,7 +150,7 @@ def build(python: str, version: str, installs: list[str], job: dict, root: Path 
         shutil.rmtree(venv, ignore_errors=True)
         subprocess.run([python, "-m", "venv", str(venv)], check=True)
         done.write_text("", encoding="utf-8")
-    env = environment(venv, job)
+    env = environment(venv, job, root)
     carried: dict = {"path": [], "env": {}}
     for line in installs:
         if step(line, env, root, carried) != 0:
@@ -224,7 +225,7 @@ def step(line: str, env: dict[str, str], root: Path, carried: dict, pin: tuple =
 def run(lines: list[str], venv: Path, job: dict, root: Path = PROJECT_ROOT, cpu: int | None = None) -> int:
     """Each line on one CPU, `one_cpu()` unless named, stopping at the first that fails. Its exit code, or 0."""
     cpu = one_cpu() if cpu is None else cpu
-    env = environment(venv, job)
+    env = environment(venv, job, root)
     saved = venv / CARRIED
     carried = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {"path": [], "env": {}}
     for line in lines:

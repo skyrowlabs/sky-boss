@@ -125,3 +125,12 @@ def test_the_install_steps_run_again_on_a_cached_venv(tmp_path, monkeypatch) -> 
         shutil.rmtree(tree / "made", ignore_errors=True)
         like_ci.build(sys.executable, "x", ["mkdir made"], {}, tree)
         assert (tree / "made").is_dir(), f"run {attempt} skipped the install step"
+
+
+def test_both_imitations_set_the_runners_defaults(tmp_path, monkeypatch):
+    from scripts import rehearse_scheduled
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    expected = scanned(rehearse_scheduled.runner_defaults(tmp_path), "runner defaults", least=2)
+    for env in (like_ci.environment(tmp_path, {}, tmp_path), rehearse_scheduled._clean_env(None, tmp_path)):
+        assert {key: env.get(key) for key in expected} == expected

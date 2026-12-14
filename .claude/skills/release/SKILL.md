@@ -32,6 +32,18 @@ is the direction that ships something broken.
 
 Report the gate table. Red → stop; name the gate and what is failing.
 
+**Then move the clock past the release's life.** A test holding a literal date
+inside a window goes red on a calendar day, not on a commit, so nothing else here
+finds it before it does:
+
+```bash
+dev test clock-ahead 30      # use your product's longest date window if it is longer
+```
+
+Red → stop, as above. Exit 3 is `no subject`: report it and go on. Report the
+`not shifted:` line too — the suites it names were not run with the clock moved,
+and a clock bug can wait in one of them.
+
 **Then check that this release will publish anything.** Release Please opens no
 release pull request when every commit since the last release is a hidden type —
 the sections marked `"hidden": true` in `.github/release-please-config.json`. Its

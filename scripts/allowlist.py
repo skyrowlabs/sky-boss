@@ -97,6 +97,36 @@ def stale(entries: dict[str, str], still_needed: Callable[[str], str | None]) ->
     return [f"{key}: allowlisted, but {why}" for key in sorted(entries) if (why := still_needed(key)) is not None]
 
 
+#: The last key segment that gives the entry before it a release condition:
+#: `path:label:releases_when: "<command>"`, a reserved segment as `:anchor` is.
+RELEASES_WHEN = "releases_when"
+#: The one literal condition: the entry waits on a person's ruling, not a command.
+RULING = "ruling"
+
+
+def conditions(entries: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    """`(entries, {key: release condition})`, with each `key:releases_when` moved to the second map.
+
+    For holds `stale()` cannot decide (an open PR, an override, an upstream
+    release, a ruling); an entry with no condition is permanent until deleted.
+    """
+    rest: dict[str, str] = {}
+    found: dict[str, str] = {}
+    for key, value in entries.items():
+        held, sep, last = key.rpartition(":")
+        if sep and held and last == RELEASES_WHEN:
+            found[held] = value
+        else:
+            rest[key] = value
+    return rest, found
+
+
+def unconditioned(entries: dict[str, str]) -> list[str]:
+    """Conditions whose key is not itself an entry, so they release nothing."""
+    rest, found = conditions(entries)
+    return sorted(key for key in found if key not in rest)
+
+
 #: The sentence every consumer prints when it reports a stale entry. One copy,
 #: because the instruction is the part a reader acts on and three wordings of it
 #: would be three different instructions.

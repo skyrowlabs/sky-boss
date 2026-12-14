@@ -24,6 +24,8 @@ except ImportError:  # pragma: no cover - dependency guard
     sys.exit(1)
 
 
+from scripts import identity  # noqa: E402 - after the click guard, like everything it reaches
+
 #: A name rather than a parenthesised tuple in the `except`: at a 3.14 target black
 #: rewrites `except (A, B):` into PEP 758's `except A, B:` and at every other target
 #: keeps it, so the literal is not black-clean at every `--python` this renders. A
@@ -100,6 +102,8 @@ def get_version() -> str:
 @click.version_option(version=get_version(), prog_name="dev")
 def cli() -> None:
     """sky.boss — One CLI for watching what other tools do, here and across these repos"""
+    # Here, so every command is covered: see scripts/identity.py.
+    identity.refuse_a_foreign_identity()
 
 
 #: Command groups are DISCOVERED, not listed.

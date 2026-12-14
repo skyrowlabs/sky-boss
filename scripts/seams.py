@@ -77,8 +77,8 @@ INVITATION = (" ".join(("**Add", "your own")), " ".join(("as an", "append")))
 #: `tests/conftest.py`): its start and its end, assembled for the same reason.
 OPEN_RULE = ("# ── " + "Your ", " ".join(("go below", "this line")))
 
-#: Directories a walk must not enter. Only the scaffolder walks, and the test
-#: enumerates through git instead.
+#: Directories a walk must not enter. The scaffolder and the comment budget walk;
+#: the seam test enumerates through git instead.
 _SKIP = {"__pycache__", "node_modules", "tmp"}
 
 
@@ -106,20 +106,27 @@ def outside_comments(lines: list[str]) -> list[tuple[int, str]]:
     each is too — they are the template's, so they are in the record like any
     other of its lines.
     """
-    found = bounds(lines)
-    if len(found["opening"]) != 1 or len(found["closing"]) != 1:
-        raise ValueError("a seam needs exactly one opening and one closing rule")
-    opening, closing = found["opening"][0], found["closing"][0]
-    # The frozen block under the opening rule is the template's; the space starts
-    # where that comment run ends.
-    start = opening
-    while start < len(lines) and lines[start].startswith("#"):
-        start += 1
+    start, closing = space(lines)
     return [
         (number, _digest(line))
         for number, line in enumerate(lines, start=1)
         if line.lstrip().startswith("#") and not start < number < closing
     ]
+
+
+def space(lines: list[str]) -> tuple[int, int]:
+    """`(start, closing)`: the adopter's lines are strictly between the two, 1-based.
+
+    The frozen block under the opening rule is the template's, so the space starts
+    where that comment run ends.
+    """
+    found = bounds(lines)
+    if len(found["opening"]) != 1 or len(found["closing"]) != 1:
+        raise ValueError("a seam needs exactly one opening and one closing rule")
+    start = found["opening"][0]
+    while start < len(lines) and lines[start].startswith("#"):
+        start += 1
+    return start, found["closing"][0]
 
 
 def unrecognised(recorded: list[str], lines: list[str]) -> list[int]:
@@ -131,6 +138,16 @@ def open_rule(lines: list[str]) -> int | None:
     """1-based line of a file's one open rule; None without exactly one."""
     found = [n for n, line in enumerate(lines, start=1) if line.startswith(OPEN_RULE[0]) and OPEN_RULE[1] in line]
     return found[0] if len(found) == 1 else None
+
+
+def open_space(lines: list[str]) -> int | None:
+    """1-based line after which an open region's space starts: past its rule and the frozen block under it."""
+    start = open_rule(lines)
+    if start is None:
+        return None
+    while start < len(lines) and lines[start].startswith("#"):
+        start += 1
+    return start
 
 
 def above_open(lines: list[str]) -> list[tuple[int, str]]:
@@ -180,7 +197,8 @@ def _candidates(root: Path, pattern: str) -> list[Path]:
     return sorted(root / name for name in listed.stdout.split("\0") if name and Path(name).match(pattern))
 
 
-def _walk(root: Path, pattern: str = "*.py") -> Iterable[Path]:
+def walk(root: Path, pattern: str = "*.py") -> Iterable[Path]:
+    """Files under `root` matching `pattern`, outside dot-directories and scratch, and not ignored."""
     for path in _candidates(root, pattern):
         if not path.is_file():
             continue
@@ -193,7 +211,7 @@ def _walk(root: Path, pattern: str = "*.py") -> Iterable[Path]:
 def record(root: Path = PROJECT_ROOT) -> dict[str, list[str]]:
     """Each seam file's outside comments, digested — what the scaffolder writes."""
     seams: dict[str, list[str]] = {}
-    for path in _walk(root):
+    for path in walk(root):
         text = path.read_text(encoding="utf-8", errors="replace")
         if invites(text):
             seams[path.relative_to(root).as_posix()] = [digest for _, digest in outside_comments(text.splitlines())]
@@ -203,7 +221,7 @@ def record(root: Path = PROJECT_ROOT) -> dict[str, list[str]]:
 def record_open(root: Path = PROJECT_ROOT) -> dict[str, list[str]]:
     """Each open region's lines above its rule, digested — the template's side of it."""
     regions: dict[str, list[str]] = {}
-    for path in [*_walk(root), *_walk(root, "*.yaml")]:
+    for path in [*walk(root), *walk(root, "*.yaml")]:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         if open_rule(lines) is not None:
             regions[path.relative_to(root).as_posix()] = [digest for _, digest in above_open(lines)]
