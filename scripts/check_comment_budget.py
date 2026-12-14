@@ -50,6 +50,8 @@ LIMITS = {"module": 20, "def": 12, "test": 3, "block": 12}
 PYTHON = (".py",)
 SCRIPT = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
 _PYTHON_SHEBANG = re.compile(r"#!.*\bpython")
+#: What the summary says it counts, so a tree in another language reads its scope.
+COUNTS = "Python, JS/TS"
 #: Names, not parenthesised tuples: at a 3.14 target black rewrites `except (A, B):`.
 _UNREADABLE = (OSError, UnicodeDecodeError)
 _UNPARSEABLE = (OSError, ValueError, AttributeError)
@@ -99,8 +101,8 @@ def yours(lines: list[str], whole: bool) -> range:
         except ValueError:
             return range(0)
         return range(start + 1, closing)
-    start = seams.open_space(lines)
-    return range(start + 1, len(lines) + 1) if start is not None else range(0)
+    opened = seams.open_space(lines)
+    return range(opened + 1, len(lines) + 1) if opened is not None else range(0)
 
 
 def _python(text: str, test_file: bool) -> tuple[set[int], list[tuple[str, int, int]]]:
@@ -271,13 +273,13 @@ def _run(args: argparse.Namespace, payload: dict) -> int:
     now = counts(result.findings)
     payload.update(counts=now, counted=result.counted, not_counted=dict(result.uncounted))
     if result.uncounted:
-        top = ", ".join(f"{suffix} {n}" for suffix, n in result.uncounted.most_common(6))
-        detail(f"not counted: {sum(result.uncounted.values())} file(s) in no language this reads ({top})")
+        every = ", ".join(f"{suffix} {n}" for suffix, n in result.uncounted.most_common())
+        detail(f"not counted: {sum(result.uncounted.values())} file(s) in no language this reads ({every})")
     if args.list_all:
         for f in sorted(result.findings, key=lambda f: (f.path, f.line)):
             item(f"{f.path}:{f.line} {f.kind} +{f.excess}")
     if not result.counted:
-        no_subject("comment budget: no Python or JS/TS of yours to count")
+        no_subject(f"comment budget ({COUNTS}): none of yours to count")
         return EXIT_NO_SUBJECT
     if args.record:
         return _record(now)
@@ -292,7 +294,7 @@ def _run(args: argparse.Namespace, payload: dict) -> int:
     elif over:
         _explain(over, now, caps, result.findings)
     else:
-        ok(f"comment budget: {_tally(now, caps)} ({result.counted} file(s) of yours counted)")
+        ok(f"comment budget ({COUNTS}): {_tally(now, caps)} ({result.counted} file(s) of yours counted)")
         if now != caps:
             detail("A trim left slack. Lock it in: python scripts/check_comment_budget.py --reclaim")
     return 1 if over else 0

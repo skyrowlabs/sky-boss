@@ -71,10 +71,10 @@ def read(path: Path) -> dict[str, str]:
         # spelling that got past this. `_ENTRY` needs a space after the colon,
         # so `key:` alone never matched and the rule above looked enforced —
         # but a quoted-empty or quoted-whitespace reason matched, survived
-        # `.strip("\"'")` as `""`, and was honoured as a decision nobody wrote.
+        # unquoting as `""`, and was honoured as a decision nobody wrote.
         # A blank reason is not a shorter reason; it is the absence the
         # docstring says to drop, wearing punctuation.
-        reason = match.group(2).strip().strip("\"'").strip()
+        reason = unquote(match.group(2).strip()).strip()
         if not reason:
             continue
         key = match.group(1).strip()
@@ -84,6 +84,18 @@ def read(path: Path) -> dict[str, str]:
     if twice:
         raise ValueError(f"{path.name}: key(s) written twice, so one reason silently replaces another: {twice}")
     return out
+
+
+def unquote(value: str) -> str:
+    """`value` without ONE matched pair of surrounding quotes; `\\"` and `\\\\` decoded inside `"…"`.
+
+    Stripping every quote at both ends ate the closing quote of a shell
+    `releases_when` condition that ends in one (dream-doll).
+    """
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        inner = value[1:-1]
+        return re.sub(r'\\(["\\])', r"\1", inner) if value[0] == '"' else inner
+    return value
 
 
 def stale(entries: dict[str, str], still_needed: Callable[[str], str | None]) -> list[str]:

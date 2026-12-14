@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a release — drive the integration branch to a tagged release as a phased state machine across multiple turns. Preflight every gate locally, sweep docs and close the report window, open and babysit the release PR, stop for the human to merge, then freeze the reports and back-merge. Use when the user says "cut a release" or "ship it".
+description: Cut a release — drive the integration branch to a tagged release as a phased state machine across multiple turns. Preflight every gate locally, sweep docs and close the report window, open and babysit the release PR, stop for the human to merge, then freeze the reports and back-merge, then attach any builds the tree declares. Use when the user says "cut a release" or "ship it".
 ---
 
 # /release — Release Train
@@ -130,6 +130,30 @@ and stop; a human merges it with a merge commit, never a squash.
 
 Report: tag, what shipped, where the frozen editions went, and anything left
 open.
+
+## Phase F — Attach the builds (only if the tree declares them)
+
+Release Please publishes a release with no assets. A tree that ships builds
+declares them by creating an executable `release_assets.sh` in `scripts/`: it
+builds from the checkout it runs in and prints each file to upload, one path per
+line. **No such file: skip this phase and say so.** Otherwise build from the tag itself, never
+from `develop`:
+
+```bash
+git switch --detach <tag>
+scripts/release_assets.sh > tmp/release-assets.txt   # a non-zero exit stops the phase
+xargs -d '\n' gh release upload <tag> < tmp/release-assets.txt
+git switch develop
+```
+
+- **A failed build or smoke run stops the phase.** Never upload what did not pass.
+- **Upload with plain `gh`, not `gh-agent`.** A bot token is refused release
+  asset uploads (node-zero).
+- **Never stop a process the build did not start**, such as an editor holding
+  the project.
+- **No human stop.** The merges are done and the tag exists.
+
+Report: each asset name, and `gh release view <tag> --json assets`.
 
 ---
 

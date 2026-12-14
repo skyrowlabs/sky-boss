@@ -307,3 +307,11 @@ def test_an_unreadable_pull_request_writes_nothing(tree, origin, monkeypatch):
     _opened_earlier()
     agent_runner._follow_up(JOB, "main")
     assert len(run_ledger.runs_of(JOB.key)) == 1
+
+
+def test_a_collection_too_large_is_declined_not_cut(tree, monkeypatch):
+    """A cut mid-JSON would hand the agent data that does not parse (skeletor#16)."""
+    monkeypatch.setattr(agent_runner, "agent_argv", lambda prompt: ["false"])
+    agent_runner.run_triage(JOB.key, {"blob": "x" * agent_runner.COLLECTED_MAX}, base_branch="main")
+    row = run_ledger.last_run(JOB.key)
+    assert row is not None and row["outcome"] == "declined" and "too large" in row["reason"], row

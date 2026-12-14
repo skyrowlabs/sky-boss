@@ -236,7 +236,7 @@ def clock_ahead(days: int, suite: str) -> None:
         detail(f"{sys.executable} -m pip install -r scripts/requirements.txt")
         sys.exit(EXIT_NO_SUBJECT)
     if scaffold_only():
-        # Every test here is skeletor's, so a green would be about the scaffold and not this product (Dream Doll).
+        # Every test here is skeletor's, so a green would be about the scaffold and not this product.
         no_subject("scaffold only: every test file is one skeletor wrote, so no date of this product's is tested")
         sys.exit(EXIT_NO_SUBJECT)
     step(f"{suite} suite, {days} day(s) ahead")

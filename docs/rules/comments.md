@@ -1,6 +1,7 @@
 # Comments
 
-Applies to your Python and JavaScript/TypeScript. **CI blocks on the budget below.**
+The convention applies to all of your code. The budget below counts only your Python and
+JavaScript/TypeScript, and **CI blocks on it.**
 
 ## What a Comment Says
 

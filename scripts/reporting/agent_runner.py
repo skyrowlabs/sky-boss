@@ -63,8 +63,9 @@ PRE_PUSH = ["./dev", "check", "pre-push"]
 PRE_PUSH_TIMEOUT_S = 900
 PUSH_TIMEOUT_S = 120
 
-#: The headless agent, as an argv template. `{prompt}` is replaced with the
-#: whole prompt; the argv is executed directly, never through a shell.
+#: The headless agent, as an argv. The default reads the prompt on stdin, because
+#: one argv word above 128 KiB fails with E2BIG on Linux (skeletor#16); an
+#: override names `{prompt}` instead. Executed directly, never through a shell.
 #:
 #: One invocation, and it is the tested one. Other agents run headless too —
 #: `codex exec`, `cursor-agent -p`, `aider --message … --yes` — and this is
@@ -78,7 +79,14 @@ PUSH_TIMEOUT_S = 120
 #: scaffold placeholder. It refuses unknown ones, which is how this was caught.
 PROMPT_TOKEN = "{prompt}"
 
-DEFAULT_AGENT_CMD = f"claude -p {PROMPT_TOKEN} --permission-mode acceptEdits --output-format json"
+DEFAULT_AGENT_CMD = "claude -p --permission-mode acceptEdits --output-format json"
+
+#: Linux's MAX_ARG_STRLEN: the largest single argv word an override may carry.
+ARG_MAX_BYTES = 128 * 1024
+
+#: The collected data a prompt may carry. Over it the run declines rather than cut,
+#: since a cut mid-JSON hands the agent data that does not parse.
+COLLECTED_MAX = 200_000
 
 #: Override with a full argv template:
 #:     SB_AGENT_CMD='some-agent run --yes {prompt}'
@@ -93,9 +101,8 @@ DEFAULT_AGENT_CMD = f"claude -p {PROMPT_TOKEN} --permission-mode acceptEdits --o
 #: working. An agent that exits 0 after refusing the task inverts that rail, and
 #: the ledger then reports health it has no evidence for.
 #:
-#: **It must take the whole prompt as one argument.** The prompt carries the fix
-#: policy and up to 200 KB of collected data. An agent that only reads stdin, or
-#: truncates a long argument, needs a wrapper script rather than an entry here.
+#: **It must take the whole prompt as one argument**, which caps it at 128 KiB;
+#: a longer prompt is declined. An agent that reads stdin needs a wrapper script.
 #:
 #: **It must confine itself to the fix policy in the prompt.**
 #: `--permission-mode acceptEdits` is how Claude allows edits without allowing
@@ -162,7 +169,9 @@ def agent_argv(prompt: str) -> list[str]:
     success, because the process starts, exits 0, and the ledger records `ok`
     for a job that was never asked to do anything.
     """
-    template = os.environ.get(AGENT_CMD_VAR) or DEFAULT_AGENT_CMD
+    template = os.environ.get(AGENT_CMD_VAR)
+    if not template:
+        return shlex.split(DEFAULT_AGENT_CMD)
     tokens = shlex.split(template)
     if not tokens:
         raise ValueError(f"{AGENT_CMD_VAR} is set but empty")
@@ -171,7 +180,17 @@ def agent_argv(prompt: str) -> list[str]:
             f"{AGENT_CMD_VAR}={template!r} has no {PROMPT_TOKEN} token — the agent "
             "would run with no instruction and still exit 0"
         )
+    if len(prompt.encode("utf-8")) >= ARG_MAX_BYTES:
+        raise ValueError(
+            f"{AGENT_CMD_VAR} passes the prompt as one argument, and at {len(prompt.encode('utf-8'))} bytes "
+            f"it is over the {ARG_MAX_BYTES} a single argument may hold"
+        )
     return [token.replace(PROMPT_TOKEN, prompt) for token in tokens]
+
+
+def agent_stdin(prompt: str) -> str | None:
+    """What the agent reads on stdin: the prompt for the default command, nothing for an override."""
+    return None if os.environ.get(AGENT_CMD_VAR) else prompt
 
 
 def tool_grants(job_key: str) -> list[str]:
@@ -268,6 +287,9 @@ def run_triage(job_key: str, collected: dict, *, base_branch: str = "develop") -
         )
 
     policy = job.fix_policy
+    body = json.dumps(collected, indent=2, default=str)
+    if len(body) > COLLECTED_MAX:
+        return decline(f"collection too large: {len(body)} characters, over the {COLLECTED_MAX} a prompt carries")
     prompt = "\n".join(
         [
             prompt_file.read_text(encoding="utf-8"),
@@ -282,7 +304,7 @@ def run_triage(job_key: str, collected: dict, *, base_branch: str = "develop") -
             "## Collected data",
             "",
             "```json",
-            json.dumps(collected, indent=2, default=str)[:200_000],
+            body,
             "```",
         ]
     )
@@ -304,6 +326,7 @@ def run_triage(job_key: str, collected: dict, *, base_branch: str = "develop") -
     try:
         result = subprocess.run(
             argv,
+            input=agent_stdin(prompt),
             cwd=str(PROJECT_ROOT),
             capture_output=True,
             text=True,

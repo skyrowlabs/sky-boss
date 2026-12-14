@@ -10,6 +10,7 @@ first fails at 3am in a log nobody reads, and the second never fails at all.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -245,13 +246,26 @@ def test_a_seat_resolves_by_name_and_refuses_without_its_credential(monkeypatch)
     assert granted == {"CLAUDE_CODE_OAUTH_TOKEN": "c", "GH_TOKEN": "g"}
 
 
-def test_agent_argv_substitutes_the_prompt():
-    """The default invocation carries the prompt as one argument."""
-    from scripts.reporting.agent_runner import agent_argv
+def test_the_default_command_reads_a_prompt_past_the_argv_limit_on_stdin(monkeypatch):
+    """skeletor#16: one argv word over 128 KiB is E2BIG; the default keeps the prompt out of argv."""
+    from scripts.reporting import agent_runner
 
-    argv = agent_argv("PROMPT-BODY")
-    assert "PROMPT-BODY" in argv, argv
-    assert "{prompt}" not in " ".join(argv)
+    monkeypatch.delenv(agent_runner.AGENT_CMD_VAR, raising=False)
+    prompt = "x" * (agent_runner.ARG_MAX_BYTES * 2)
+    argv = agent_runner.agent_argv(prompt)
+    assert max(len(word) for word in argv) < 100 and "{prompt}" not in " ".join(argv), argv
+    reader = [sys.executable, "-c", "import sys; print(len(sys.stdin.read()))"]
+    ran = subprocess.run(reader, input=agent_runner.agent_stdin(prompt), capture_output=True, text=True, check=True)
+    assert ran.stdout.strip() == str(len(prompt))
+
+
+def test_an_override_too_long_for_one_argument_is_refused(monkeypatch):
+    from scripts.reporting import agent_runner
+
+    monkeypatch.setenv(agent_runner.AGENT_CMD_VAR, "some-agent {prompt}")
+    assert agent_runner.agent_stdin("BODY") is None
+    with pytest.raises(ValueError, match="over the"):
+        agent_runner.agent_argv("x" * agent_runner.ARG_MAX_BYTES)
 
 
 def test_agent_argv_honours_the_override(monkeypatch):
