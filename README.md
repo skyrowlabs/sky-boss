@@ -186,6 +186,7 @@ rather than by name, so a session outside the deck cannot write a tab's list eve
 | `sb deck add <name>` | **acts** | A new agent tab, for this deck or kept in its profile |
 | `sb deck terminal` | **acts** | A tab running your shell rather than `claude` |
 | `sb deck jump <name>` | **acts** | Focuses an agent's tab |
+| `sb deck tab close <name>` | **acts** | Ends a tab and drops it from the deck's save; never the lead, nor a busy agent without `--force` |
 | `sb deck layout columns\|stack\|grid` | **acts** | Moves the panes between layouts; nothing is killed |
 | `sb deck column fold\|pick\|move` | **acts** | Folds, chooses and moves the panes |
 | `sb deck reload` | **acts** | Re-applies the deck's settings and restarts its panes on this sky.boss's code |

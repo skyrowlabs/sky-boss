@@ -133,6 +133,12 @@ class FakeTmux:
                 for pane in [p for p, b in self.panes.items() if b["window"] == wid]:
                     del self.panes[pane]
             return Answer(asked=True)
+        if verb == "kill-window":
+            self.order[self.windows[target]["session"]].remove(target)
+            for pane in [p for p, b in self.panes.items() if b["window"] == target]:
+                del self.panes[pane]
+            del self.windows[target]
+            return Answer(asked=True)
         if verb == "swap-window":
             a, b = self.windows[args[args.index("-s") + 1]], self.windows[target]
             a["index"], b["index"] = b["index"], a["index"]
@@ -175,6 +181,8 @@ class FakeTmux:
             if args == ["-t", target]:
                 listed = [f"{name} {value}" for (where, name), value in self.options.items() if where == target]
                 return Answer(asked=True, out="\n".join(listed) + "\n")
+            if target in self.windows:
+                return Answer(asked=True, out=self.windows[target].get("opts", {}).get(args[-1], "") + "\n")
             if "extended-keys" in args:
                 return Answer(asked=True, out=f"{self.extended}\n")
             return Answer(asked=True, out=self.options.get((target, args[-1]), "") + "\n")
@@ -666,11 +674,11 @@ def test_layout_moves_panes_and_restarts_none(fake, home, tmp_path, shape):
 
 def test_the_deck_source_never_kills_or_respawns_a_pane():
     source = Path(deck_.__file__).read_text()
-    assert not re.search(r"kill-pane|respawn-pane|kill-window|kill-server", source)
+    assert not re.search(r"kill-pane|respawn-pane|kill-server", source)
 
 
-def test_kill_session_appears_only_in_the_exit_command():
-    """Recomputed from the source: every `kill-session` literal sits inside `end_sessions`."""
+def _owners(verb: str) -> set[str]:
+    """Each function in the deck's source holding a `verb` literal."""
     import ast
 
     tree = ast.parse(Path(deck_.__file__).read_text())
@@ -678,9 +686,17 @@ def test_kill_session_appears_only_in_the_exit_command():
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef):
             for inner_node in ast.walk(node):
-                if isinstance(inner_node, ast.Constant) and "kill-session" in str(inner_node.value):
+                if isinstance(inner_node, ast.Constant) and verb in str(inner_node.value):
                     owners.add(node.name)
-    assert owners == {"end_sessions"}
+    return owners
+
+
+def test_kill_session_appears_only_in_the_exit_command():
+    assert _owners("kill-session") == {"end_sessions"}
+
+
+def test_kill_window_appears_only_in_closing_one_tab():
+    assert _owners("kill-window") == {"close_tab"}
 
 
 def test_a_round_two_pinned_pane_moves_into_the_tabs_with_its_process(fake, home, tmp_path):
@@ -3339,6 +3355,66 @@ def test_a_tab_moves_but_never_past_the_lead_or_across_the_terminals(fake, home)
     assert fake.tabs() == ["ws", "jam", "mind", "zsh"]
     result = invoke("--json", "deck", "tab", "move", "nope", "left")
     assert result.exit_code == 1 and "no tab 'nope'" in json.loads(result.output)["data"]["error"]
+
+
+def test_close_kills_an_added_tabs_window_and_drops_it_from_the_save(fake, home):
+    tab_deck(fake, "job-1")
+    saved_as(tab("ws", "w"), tab("job-1", "j"), primary="ws")
+    deck_.decksession.create("sb", "", "ad hoc 1")
+    deck_.decksession.join("sb", "job-1")
+    result = invoke("--json", "deck", "tab", "close", "job-1")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["dropped_from_save"] is True
+    assert fake.tabs() == ["ws", "mind", "zsh"]
+    assert [t.agent for t in deck_.decksave.load("sb")[0].tabs] == ["ws"]
+    assert "job-1" not in record("sb").joined
+
+
+def test_close_refuses_the_lead_and_names_the_tabs_for_an_unknown_one(fake, home, said):
+    tab_deck(fake)
+    result = invoke("--json", "deck", "tab", "close", "ws")
+    assert result.exit_code == 1 and "leads this deck" in json.loads(result.output)["data"]["error"]
+    result = invoke("deck", "tab", "close", "nope")
+    assert result.exit_code == 2 and "no tab 'nope'" in said(result) and "tabs: mind, ws, zsh" in said(result)
+    assert not fake.find("kill-window")
+
+
+def test_close_refuses_a_busy_or_waiting_agent_unless_forced(fake, home):
+    _, mind, _ = tab_deck(fake)
+    for word in ("busy", "waiting"):
+        fake.windows[mind].setdefault("opts", {})["@sb-state"] = word
+        result = invoke("--json", "deck", "tab", "close", "mind")
+        assert result.exit_code == 1 and "--force" in json.loads(result.output)["data"]["error"]
+    assert invoke("--json", "deck", "tab", "close", "mind", "--force").exit_code == 0
+    assert fake.tabs() == ["ws", "zsh"]
+
+
+def test_a_tab_closing_itself_forgets_itself_before_its_window_dies(fake, home, monkeypatch):
+    _, mind, _ = tab_deck(fake)
+    monkeypatch.setenv("TMUX_PANE", next(p for p, b in fake.panes.items() if b["window"] == mind))
+    killed_first = []
+    monkeypatch.setattr(deck_, "forget_tab", lambda *a: (killed_first.append(fake.find("kill-window")), (True, []))[1])
+    assert invoke("--json", "deck", "tab", "close", "mind", "--force").exit_code == 0
+    assert killed_first == [[]] and fake.tabs() == ["ws", "zsh"]
+
+
+def test_close_drops_a_terminal_from_the_saved_terminals(fake, home):
+    tab_deck(fake)
+    terminals = [deck_.decksave.Terminal("zsh", "/src"), deck_.decksave.Terminal("other", "/x")]
+    deck_.decksave.save("sb", deck_.decksave.Saved([tab("ws")], "ws", terminals=terminals))
+    assert invoke("--json", "deck", "tab", "close", "zsh").exit_code == 0
+    assert [t.name for t in deck_.decksave.load("sb")[0].terminals] == ["other"]
+
+
+def test_close_of_a_kept_tab_leaves_deck_toml_and_names_the_edit_that_would(fake, home):
+    path = home('[profile.core]\nprimary = "ws"\ntabs = ["mind"]\n') / "deck.toml"
+    before = path.read_text()
+    tab_deck(fake)
+    fake.options[("=sb-agents:", "@sb-profile")] = "core"
+    result = invoke("--json", "deck", "tab", "close", "mind")
+    assert result.exit_code == 0, result.output
+    assert "sb deck profile edit core --remove mind" in " ".join(json.loads(result.stdout)["warnings"])
+    assert path.read_text() == before
 
 
 def test_a_right_click_on_a_tab_opens_sky_boss_menu_and_tmux_own_tab_editing_is_locked(fake, home):

@@ -4002,6 +4002,65 @@ def keep_lead(config: Config, name: str) -> str:
     return f"profile {profile!r} now opens with {name} as its lead"
 
 
+#: Registry words of a tab mid-turn or at a prompt: `close` refuses them without `--force`.
+CLOSE_REFUSED = ("busy", WAITING)
+
+
+def window_state(window_id: str) -> str:
+    """The word the marks loop last wrote on this window, empty when it wrote none."""
+    answer = tmux("show-options", "-wqv", "-t", window_id, STATE_OPTION)
+    return answer.out.strip() if answer.ok else ""
+
+
+def forget_tab(session: str, name: str, role: str) -> tuple[bool, list[str]]:
+    """Drop `name` from the deck's save and its session record. Whether the save held it, and problems."""
+    problems: list[str] = []
+    try:
+        decksession.leave(session, name)
+    except OSError as exc:
+        problems.append(f"could not update the session record — {exc}")
+    saved, unreadable = decksave.load(session)
+    if unreadable:
+        return False, [*problems, *unreadable]
+    tabs = [t for t in saved.tabs if not (role == AGENT and t.agent == name)]
+    terminals = [t for t in saved.terminals if not (role == TERMINAL and t.name == name)]
+    if tabs == saved.tabs and terminals == saved.terminals:
+        return False, problems
+    return True, [*problems, *write_save(session, tabs, terminals)]
+
+
+def close_tab(config: Config, ref: str, force: bool) -> tuple[dict, list[str]]:
+    """Kill one tab's window, as `sb deck exit` kills every tab's, and drop it from the save.
+
+    Refuses the lead, and a busy or waiting agent unless `force`. Leaves `deck.toml` alone.
+    Never types `/exit`: only `tell_rulings` types into a pane. See [[command-deck]].
+    """
+    session = config.session
+    pane, _ = tab_ref(session, ref)
+    name = tab_name(pane)
+    if pane.role == AGENT and name == deck_primary(session):
+        raise DeckError(f"{name} leads this deck, so it stays — make another tab lead to close it")
+    state = window_state(pane.window_id) if pane.role == AGENT else ""
+    if state in CLOSE_REFUSED and not force:
+        raise DeckError(f"{name} is {state} — wait for its turn to end, or close it with --force")
+    # A tab closing itself dies with its window, so it forgets itself first.
+    own = os.environ.get("TMUX_PANE") == pane.pane_id
+    saved, problems = forget_tab(session, name, pane.role) if own else (False, [])
+    answer = tmux("kill-window", "-t", pane.window_id)
+    if not answer.ok:
+        raise DeckError(f"could not close {name} — {_said(answer)}")
+    if not own:
+        saved, problems = forget_tab(session, name, pane.role)
+    profile = deck_profile(session)
+    declared = config.profiles.get(profile)
+    if pane.role == AGENT and declared is not None and name in declared.order()[0]:
+        problems.append(
+            f"profile {profile!r} still lists {name}, so a new session of it opens the tab again — "
+            f"`sb deck profile edit {profile} --remove {name}` drops it"
+        )
+    return {"closed": name, "role": pane.role, "state": state, "dropped_from_save": saved}, problems
+
+
 def _tab_result(act: Callable[[Config], str], notify: bool) -> Result:
     result = Result()
     config, problems = load()
@@ -4025,10 +4084,11 @@ NOTIFY = click.option("--notify", is_flag=True, help="Also show the sentence in 
 
 @deck.group(name="tab")
 def deck_tab() -> None:
-    """A tab in the row: make it lead, or move it. A right-click on a tab offers these.
+    """A tab in the row: make it lead, move it, or close it. A right-click offers lead and move.
 
         sb deck tab lead sky-boss --keep
         sb deck tab move sky-vault left
+        sb deck tab close scratch
 
     Each acts. NAME is an agent, a terminal tab's name, or a window id. Tabs are
     otherwise locked: tmux's own tab menu, rename and drag-swap are not bound in a deck.
@@ -4073,6 +4133,55 @@ def deck_tab_move(name: str, direction: str, notify: bool) -> Result:
     **This acts**, on tmux only: `swap-window`, which restarts nothing.
     """
     return _tab_result(lambda config: move_tab(config.session, name, -1 if direction == "left" else 1), notify)
+
+
+@deck_tab.command(name="close")
+@click.argument("name")
+@click.option("--force", is_flag=True, help="Close it even while its agent is busy or at a prompt.")
+@NOTIFY
+@emit
+def deck_tab_close(name: str, force: bool, notify: bool) -> Result:
+    """End NAME's tab and drop it from the deck's save: the undo of `sb deck add`.
+
+        sb deck tab close job-1734
+
+    **This acts**, on tmux and the deck's save. Its window is killed, which ends
+    its `claude` as `sb deck exit` ends every tab's. The lead is refused, and a busy
+    or waiting agent without `--force`. It never edits `deck.toml`: a tab kept
+    with `--keep` stays in the profile, and a warning names the `profile edit`
+    that drops it.
+    """
+    result = Result()
+    config, problems = load()
+    for problem in problems:
+        result.warn(problem)
+    present = has_session(inner(config.session))
+    if present is None:
+        result.ok = False
+        result.data = {"error": "tmux could not be run — is it installed?"}
+        return result
+    if not present:
+        raise click.UsageError(f"no deck tabs {inner(config.session)!r} — nothing to close")
+    try:
+        tab_ref(config.session, name)
+    except DeckError:
+        listed, _ = panes(inner(config.session))
+        names = sorted({tab_name(p) for p in listed if p.role in TAB_ROLES})
+        raise click.UsageError(f"no tab {name!r} in deck {config.session!r} (tabs: {', '.join(names) or 'none'})")
+    try:
+        data, more = close_tab(config, name, force)
+    except DeckError as exc:
+        result.ok = False
+        result.data = {"error": str(exc)}
+        said = str(exc)
+    else:
+        for problem in more:
+            result.warn(problem)
+        result.data = data
+        said = f"closed {data['closed']}"
+    if notify:
+        tmux("display-message", said)
+    return result
 
 
 @deck.command(name="layout")
@@ -4432,7 +4541,7 @@ def deck_exit() -> Result:
 
         sb deck exit
 
-    **This acts, and it is the only deck command that kills anything.** Every
+    **This acts, and it kills the whole deck;** `sb deck tab close` kills one tab. Every
     `claude` in a tab ends with its session, and `sb deck --session` resumes it.
     Nothing outside the deck's two sessions is touched. Ctrl-Q or the ✕ in the deck's bar asks first, then runs this.
     """
@@ -4484,7 +4593,7 @@ def restart_marks(session: str) -> list[str]:
 
 
 def end_sessions(names: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
-    """Kill exactly these sessions, the tabs first. The one place the deck kills anything."""
+    """Kill exactly these sessions, the tabs first. Only `close_tab` kills less: one window."""
     ended: list[str] = []
     failed: list[tuple[str, str]] = []
     for name in names:

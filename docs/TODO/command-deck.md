@@ -5,7 +5,7 @@ priority: medium
 category: surfaces
 agent_value: 3
 shelf_status: in-progress
-updated: 2026-12-14
+updated: 2026-12-15
 tags: [agents, act, tmux, surfaces]
 summary: Adds `sb deck`, a tmux session holding one window per agent, plus a queue of sessions waiting on the operator, read by both surfaces. It is the first surface built to act, and the long-term goal is that it fuses with the canvas.
 ---
@@ -14,7 +14,7 @@ summary: Adds `sb deck`, a tmux session holding one window per agent, plus a que
 
 > **Status**: 🟡 In progress
 > **Priority**: Medium. Round 27, built: a waiting tab says what it waits for, and a Claude Code mod is measured and not built. Round 26, built: a shortcuts overlay on M-/ and a two-part footer. Round 25, built: a profile is a set of agents, a session is a deck with its own state, and the launcher manages both.
-> **Updated**: 2026-12-14
+> **Updated**: 2026-12-15
 
 ## Problem
 
@@ -1872,3 +1872,19 @@ kept the TODOS pane's pid.
   keys: `q` or Esc ends the whole group, TERM then KILL, and the row stays open. Ctrl-C does the
   same. Checked on a real pty: the command and its background child are both gone.
 - **Does not do:** leave a command running after its popup closes. Nothing would watch it.
+
+### 2026-12-15: a tab can be closed
+
+- **Round 24's *does not close a tab* is reversed**, on Jeston's ask (#132): the Slack deck
+  opens a `job-…` tab per thread, and with nothing to close one the row filled with finished jobs.
+- **`sb deck tab close NAME`** kills the tab's window, which ends its `claude` the way
+  `sb deck exit` ends every tab's, then drops the tab from the save and its join time from the
+  session record, so `--session` does not bring it back. Terminal tabs close the same way.
+- **It refuses the lead, and a `busy` or `waiting` agent without `--force`**, read from the word
+  the marks loop last wrote on the window. A tab that closes itself forgets itself first.
+- **It never types `/exit`.** Only `tell_rulings` types into a pane, and a test holds that; a
+  killed window ends the session the same way an exit does, and the transcript resumes.
+- **It never edits `deck.toml`.** A tab kept with `--keep` stays in its profile, and the warning
+  names `sb deck profile edit PROFILE --remove NAME`. The tab menu does not offer it yet.
+- **Not closed:** a marks loop that listed the tab just before the kill can write it back into
+  the save once; `sb deck save` writes exactly the open tabs.
