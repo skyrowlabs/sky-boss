@@ -15,6 +15,13 @@
 #   - `owner/repo#N`, an issue in skeletor: held until this tree's `skeletor_ref`
 #     contains the commit that closed it, since closed is not shipped;
 #   - `ruling`: waits on a person, and is never run.
+# A hold that keeps a pull request open may name it, `path:label:pr: "#43"`, so
+# `dev inbox` lists that pull request as held, with this reason, rather than as
+# waiting on a person.
+# An exemption in a config section `EXEMPTION_SECTIONS` declares (`scripts/paths.py`)
+# is keyed `file:section:entry`, such as `pyproject.toml:tool.mypy.overrides:legacy.io`;
+# `tests/test_exemption_holds.py` fails on an entry with no hold and on a hold whose
+# entry is gone.
 # A hold with no condition is permanent until somebody deletes it. An exemption a
 # gate's own allowlist records needs no condition: that gate already asks whether
 # it is still needed. The same key works in `template_divergence_allowlist.yaml`.

@@ -188,6 +188,31 @@ def agent_argv(prompt: str) -> list[str]:
     return [token.replace(PROMPT_TOKEN, prompt) for token in tokens]
 
 
+def build_prompt(instructions: str, policy: str, collected: dict) -> str:
+    """The job's prompt file, its fix policy, and the collected data; raises when the data is over `COLLECTED_MAX`."""
+    body = json.dumps(collected, indent=2, default=str)
+    if len(body) > COLLECTED_MAX:
+        raise ValueError(f"collection too large: {len(body)} characters, over the {COLLECTED_MAX} a prompt carries")
+    return "\n".join(
+        [
+            instructions,
+            "",
+            "---",
+            "",
+            f"## Your fix policy: `{policy}` — {FIX_POLICIES[policy]}",
+            "",
+            "Do not exceed it. If the right fix is outside it, say so in the report and stop;",
+            "an unattended change nobody authorised is worse than a finding nobody acted on.",
+            "",
+            "## Collected data",
+            "",
+            "```json",
+            body,
+            "```",
+        ]
+    )
+
+
 def agent_stdin(prompt: str) -> str | None:
     """What the agent reads on stdin: the prompt for the default command, nothing for an override."""
     return None if os.environ.get(AGENT_CMD_VAR) else prompt
@@ -287,29 +312,8 @@ def run_triage(job_key: str, collected: dict, *, base_branch: str = "develop") -
         )
 
     policy = job.fix_policy
-    body = json.dumps(collected, indent=2, default=str)
-    if len(body) > COLLECTED_MAX:
-        return decline(f"collection too large: {len(body)} characters, over the {COLLECTED_MAX} a prompt carries")
-    prompt = "\n".join(
-        [
-            prompt_file.read_text(encoding="utf-8"),
-            "",
-            "---",
-            "",
-            f"## Your fix policy: `{policy}` — {FIX_POLICIES[policy]}",
-            "",
-            "Do not exceed it. If the right fix is outside it, say so in the report and stop;",
-            "an unattended change nobody authorised is worse than a finding nobody acted on.",
-            "",
-            "## Collected data",
-            "",
-            "```json",
-            body,
-            "```",
-        ]
-    )
-
     try:
+        prompt = build_prompt(prompt_file.read_text(encoding="utf-8"), policy, collected)
         argv = agent_argv(prompt) + tool_grants(job.key)
     except ValueError as exc:
         return decline(str(exc))

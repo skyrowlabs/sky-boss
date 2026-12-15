@@ -145,3 +145,12 @@ def test_an_unread_lane_is_never_reported_as_an_empty_inbox(quiet_gh, monkeypatc
     assert "not an empty inbox" in output and "nothing is open" not in output
     payload = json.loads(CliRunner().invoke(inbox.inbox, ["--json"]).output)
     assert payload["lanes"][LANES[0].key] is None
+
+
+def test_a_pull_request_a_hold_names_is_listed_as_held_with_its_reason(quiet_gh, monkeypatch):
+    """dream-doll: #43 read as waiting 39 days while a recorded hold had decided it."""
+    monkeypatch.setattr(inbox, "open_dependabot_prs", lambda: [pr("FAILURE", number=43), pr("FAILURE", number=44)])
+    monkeypatch.setattr(inbox, "held_pulls", lambda: {43: ("package.json:vite", "waits on the plugin")})
+    result = CliRunner().invoke(inbox.inbox, [], catch_exceptions=False)
+    assert "1 waiting on a person" in result.output and "1 held by a recorded decision" in result.output
+    assert "#43 bump  (package.json:vite) waits on the plugin" in result.output

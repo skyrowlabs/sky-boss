@@ -179,6 +179,13 @@ function majorBumps(file, files, manifests) {
     const dir = name.slice(0, name.lastIndexOf('/') + 1);
     if ((files || []).some((other) => other.filename === `${dir}package.json`)) return [];
   }
+  // GitHub omits `patch` on a very large diff. A file this reads, sent without
+  // one, is held: reading nothing from it would say "no major" (jam.sense's).
+  const reads = NPM_LOCK.test(name) || READ_SHAPES.some((pattern) => pattern.test(name));
+  if (reads && typeof file.patch !== 'string') {
+    const finding = `${name}: GitHub sent no patch`;
+    return [{ finding, tier: 'unknown', what: 'a diff too large to read' }];
+  }
   if (NPM_LOCK.test(name)) return lockBumps(name, file.patch, parsed(manifests && manifests[name]));
   const packageJson = /(^|\/)package\.json$/.test(name);
   const devManifest = DEV_MANIFESTS.some((pattern) => pattern.test(name));
