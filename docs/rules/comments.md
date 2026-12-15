@@ -37,6 +37,12 @@ tree that already has code, it records that tree's counts as the first caps, so 
 is not red on arrival. Nothing raises a cap except an edit to that file, in a commit
 somebody reviews.
 
+The caps record which counting rules they were taken under, and are judged by those until
+re-recorded. When a release changes how lines are sorted into kinds (a JS/TS file header
+became a module docstring in v0.103.0), the upgrade runs `--reclassify`, which re-records
+the caps under the new rules and prints both. It refuses while the tree is over its caps
+under the old rules.
+
 **Only your lines are counted:** files `.skeletor.json` does not name, and the space
 between a template file's two frozen rules. The template's own prose is skeletor's to
 trim. Other languages are listed as `not counted`, and a tree with nothing to count

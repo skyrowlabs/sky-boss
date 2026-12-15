@@ -17,6 +17,7 @@ from scripts.holds import (
     allowlists,
     evaluate,
     first_tag_with,
+    held_pulls,
     recorded,
     skeletor_ref,
 )
@@ -147,3 +148,13 @@ def test_an_issue_closed_by_hand_waits_on_a_person(tmp_path: Path) -> None:
 def test_a_close_on_an_earlier_page_of_the_timeline_is_still_found(tmp_path: Path) -> None:
     ask = _github(["v1.0.0"], "v1.0.0", commit="c0ffee1234\nnull")
     assert evaluate("a:x", "o/skeletor#13", _tree(tmp_path, "v1.0.0"), ask).state == LIFT
+
+
+def test_a_hold_names_its_pull_request_and_the_segment_is_no_hold_itself(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    record = 'package.json:vite: "waits on the plugin"\npackage.json:vite:pr: "#43"\nx:y:pr: "#9"\nx:z:pr: soon\n'
+    (tmp_path / "scripts" / "holds_allowlist.yaml").write_text(record, encoding="utf-8")
+    entries = read(tmp_path / "scripts" / "holds_allowlist.yaml")
+    assert conditions(entries)[0] == {"package.json:vite": "waits on the plugin"}
+    assert held_pulls(tmp_path) == {43: ("package.json:vite", "waits on the plugin")}
+    assert unconditioned(entries) == ["x:y"]

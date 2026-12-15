@@ -15,6 +15,7 @@ Usage:
     python scripts/check_comment_budget.py --list     # every site over a limit
     python scripts/check_comment_budget.py --reclaim  # lower each cap to the count
     python scripts/check_comment_budget.py --record   # first baseline, when none exists
+    python scripts/check_comment_budget.py --reclassify  # re-record under new counting rules
 """
 
 from __future__ import annotations
@@ -44,6 +45,16 @@ _REL = BASELINE.relative_to(PROJECT_ROOT).as_posix()
 #: Lines allowed per kind before the rest count. `test` is a test function's
 #: docstring, since its name is already the sentence.
 LIMITS = {"module": 20, "def": 12, "test": 3, "block": 12}
+
+#: How lines are sorted into kinds; the baseline records the one it was counted
+#: under, and is judged by it until `--reclassify`. 1 counted every JS/TS
+#: comment as a block; 2 reads a file header as module and a JSDoc above a
+#: declaration as def (dream-doll).
+CLASSIFICATION = 2
+#: A JS/TS line a JSDoc above it documents.
+_DECLARATION = re.compile(
+    r"^(export\s+)?(default\s+)?(async\s+)?(function|class|const|let|var|interface|type|enum|abstract)\b"
+)
 
 #: The languages this counter reads. Anything else of yours is reported as not
 #: counted, and never makes the gate pass.
@@ -135,7 +146,24 @@ def _python(text: str, test_file: bool) -> tuple[set[int], list[tuple[str, int, 
     return comments, docs
 
 
-def _script(lines: list[str]) -> set[int]:
+def _script(lines: list[str], classification: int) -> tuple[set[int], list[tuple[str, int, int]]]:
+    """Comment lines, and under classification 2 the header and each JSDoc as (kind, first, last)."""
+    found = _script_comments(lines)
+    docs: list[tuple[str, int, int]] = []
+    if classification < 2:
+        return found, docs
+    for start, length in _runs(found):
+        end = start + length - 1
+        after = next((line.strip() for line in lines[end:] if line.strip()), "")
+        if not any(line.strip() for line in lines[: start - 1] if not line.startswith("#!")):
+            docs.append(("module", start, end))
+        elif lines[start - 1].strip().startswith("/**") and _DECLARATION.match(after):
+            docs.append(("def", start, end))
+    documented = {n for _, start, end in docs for n in range(start, end + 1)}
+    return found - documented, docs
+
+
+def _script_comments(lines: list[str]) -> set[int]:
     """Lines that are wholly `//` or `/* */` comment."""
     found: set[int] = set()
     inside = False
@@ -163,7 +191,7 @@ def _runs(numbers: set[int]) -> list[tuple[int, int]]:
     return runs
 
 
-def findings(rel: str, text: str, language: str, region: range) -> list[Finding]:
+def findings(rel: str, text: str, language: str, region: range, classification: int = CLASSIFICATION) -> list[Finding]:
     """Every docstring and comment block of yours over its limit, in one file."""
     lines = text.splitlines()
     mine = set(region)
@@ -172,7 +200,7 @@ def findings(rel: str, text: str, language: str, region: range) -> list[Finding]
         test_file = "tests" in parts[:-1] and bool(re.fullmatch(r"test_.*\.py|.*_test\.py", parts[-1]))
         comments, docs = _python(text, test_file)
     else:
-        comments, docs = _script(lines), []
+        comments, docs = _script(lines, classification)
     found = [
         Finding(kind, rel, start, end - start + 1 - LIMITS[kind])
         for kind, start, end in docs
@@ -192,7 +220,7 @@ class Scan(NamedTuple):
     uncounted: Counter[str]
 
 
-def scan(root: Path, written: frozenset[str]) -> Scan:
+def scan(root: Path, written: frozenset[str], classification: int = CLASSIFICATION) -> Scan:
     """Your counted files' findings, how many files were counted, and what was not."""
     found: list[Finding] = []
     counted, uncounted = 0, Counter[str]()
@@ -214,7 +242,7 @@ def scan(root: Path, written: frozenset[str]) -> Scan:
         region = yours(lines, whole)
         if any(lines[number - 1].strip() for number in region):
             counted += 1
-            found += findings(rel, text, language, region)
+            found += findings(rel, text, language, region, classification)
     return Scan(found, counted, uncounted)
 
 
@@ -222,23 +250,27 @@ def counts(found: list[Finding]) -> dict[str, int]:
     return {kind: sum(f.excess for f in found if f.kind == kind) for kind in LIMITS}
 
 
-def load_caps(path: Path | None = None) -> dict[str, int] | None:
-    """The caps; every one 0 without a baseline; None when the file cannot be read."""
+def load_caps(path: Path | None = None) -> tuple[dict[str, int], int] | None:
+    """The caps and the classification they were counted under; all 0 without a baseline; None if unreadable."""
     path = path or BASELINE
     if not path.exists():
-        return dict.fromkeys(LIMITS, 0)
+        return dict.fromkeys(LIMITS, 0), CLASSIFICATION
     try:
-        caps = json.loads(path.read_text(encoding="utf-8")).get("max")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        caps, classification = data.get("max"), data.get("classification", 1)
     except _UNPARSEABLE:
         return None
     if not isinstance(caps, dict) or not all(isinstance(caps.get(kind), int) for kind in LIMITS):
         return None
-    return {kind: caps[kind] for kind in LIMITS}
+    if not isinstance(classification, int) or not 1 <= classification <= CLASSIFICATION:
+        return None
+    return {kind: caps[kind] for kind in LIMITS}, classification
 
 
-def write_caps(caps: dict[str, int], path: Path | None = None) -> None:
+def write_caps(caps: dict[str, int], path: Path | None = None, classification: int = CLASSIFICATION) -> None:
     payload = {
         "_comment": "Caps for scripts/check_comment_budget.py: lines over each limit. They only go down.",
+        "classification": classification,
         "max": caps,
     }
     (path or BASELINE).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -253,10 +285,13 @@ def main(argv: list[str] | None = None) -> int:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--reclaim", action="store_true", help="lower each cap to the current count")
     action.add_argument("--record", action="store_true", help="write the first baseline; refused if one exists")
+    action.add_argument(
+        "--reclassify", action="store_true", help="re-record the caps under this version's counting rules"
+    )
     parser.add_argument("--list", dest="list_all", action="store_true", help="print every site over a limit")
     parser.add_argument("--json", action="store_true", help="the counts and caps on stdout, on every path")
     args = parser.parse_args(argv)
-    payload: dict = {"counts": None, "max": None, "over": [], "counted": 0, "not_counted": {}}
+    payload: dict = {"counts": None, "max": None, "over": [], "counted": 0, "not_counted": {}, "classification": None}
     code = _run(args, payload)
     if args.json:
         emit({**payload, "exit": code})
@@ -269,9 +304,15 @@ def _run(args: argparse.Namespace, payload: dict) -> int:
         fail(f"no readable {SCAFFOLD_MANIFEST.name}, so nothing says which files are skeletor's and which yours")
         detail("Counting all of it would book the template's prose to you; nothing was counted.")
         return EXIT_REFUSED
-    result = scan(PROJECT_ROOT, written)
+    loaded = load_caps()
+    if loaded is None:
+        fail(f"{_REL} cannot be read, so nothing was compared. Restore it: git restore {_REL}")
+        return EXIT_REFUSED
+    caps, classification = loaded
+    result = scan(PROJECT_ROOT, written, classification)
     now = counts(result.findings)
     payload.update(counts=now, counted=result.counted, not_counted=dict(result.uncounted))
+    payload.update(classification=classification)
     if result.uncounted:
         every = ", ".join(f"{suffix} {n}" for suffix, n in result.uncounted.most_common())
         detail(f"not counted: {sum(result.uncounted.values())} file(s) in no language this reads ({every})")
@@ -283,20 +324,20 @@ def _run(args: argparse.Namespace, payload: dict) -> int:
         return EXIT_NO_SUBJECT
     if args.record:
         return _record(now)
-    caps = load_caps()
-    if caps is None:
-        fail(f"{_REL} cannot be read, so nothing was compared. Restore it: git restore {_REL}")
-        return EXIT_REFUSED
     over = [kind for kind in LIMITS if now[kind] > caps[kind]]
     payload.update(max=caps, over=over)
+    if args.reclassify and not over:
+        return _reclassify(now, caps, classification, payload)
     if args.reclaim:
-        payload["max"] = _reclaim(now, caps)
+        payload["max"] = _reclaim(now, caps, classification)
     elif over:
         _explain(over, now, caps, result.findings)
     else:
         ok(f"comment budget ({COUNTS}): {_tally(now, caps)} ({result.counted} file(s) of yours counted)")
         if now != caps:
             detail("A trim left slack. Lock it in: python scripts/check_comment_budget.py --reclaim")
+        if classification < CLASSIFICATION:
+            detail(f"Counted under rules {classification}; this version has {CLASSIFICATION}. Re-record: --reclassify")
     return 1 if over else 0
 
 
@@ -313,12 +354,27 @@ def _record(now: dict[str, int]) -> int:
     return 0
 
 
-def _reclaim(now: dict[str, int], caps: dict[str, int]) -> dict[str, int]:
+def _reclassify(now: dict[str, int], caps: dict[str, int], classification: int, payload: dict) -> int:
+    """New caps under this version's rules, once the tree is within its caps under the old ones."""
+    if classification == CLASSIFICATION:
+        ok(f"comment budget: already counted under rules {CLASSIFICATION} ({_tally(now, caps)})")
+        return 0
+    result = scan(PROJECT_ROOT, skeletors() or frozenset())
+    new = counts(result.findings)
+    write_caps(new)
+    payload.update(max=new, counts=new, classification=CLASSIFICATION)
+    ok(f"comment budget reclassified, rules {classification} → {CLASSIFICATION}")
+    detail(f"before: {_tally(now, caps)}")
+    detail(f"after:  {_tally(new, new)}")
+    return 0
+
+
+def _reclaim(now: dict[str, int], caps: dict[str, int], classification: int) -> dict[str, int]:
     lowered = {kind: min(caps[kind], now[kind]) for kind in LIMITS}
     if lowered == caps:
         ok(f"comment budget: nothing to reclaim ({_tally(now, caps)})")
         return caps
-    write_caps(lowered)
+    write_caps(lowered, classification=classification)
     ok(f"lowered {_REL}: {_tally(now, lowered)}")
     return lowered
 

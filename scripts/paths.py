@@ -259,19 +259,32 @@ FOREIGN: tuple = ()
 IDENTITY_KEYS: tuple = ()
 
 
+#: **Config sections that hold exemptions**, as `(file, dotted section, field)`.
+#: Each entry must be named by a hold in `scripts/holds_allowlist.yaml`, keyed
+#: `file:section:entry`, and no such hold may outlive its entry;
+#: `scripts/exemption_holds.py` checks both. `field` names the entry in an array of
+#: tables; empty means the section is a table whose keys are the entries. TOML
+#: only. Empty checks nothing. **Add yours as an append**, between the two frozen
+#: rules at the end of this section:
+#:
+#:     EXEMPTION_SECTIONS += (("pyproject.toml", "tool.mypy.overrides", "module"),)
+EXEMPTION_SECTIONS: tuple = ()
+
+
 def is_foreign(rel: str | Path) -> bool:
     """Whether a root-relative path is inside a subtree `FOREIGN` names."""
     posix = Path(rel).as_posix()
     return any(posix == entry or posix.startswith(entry.rstrip("/") + "/") for entry in FOREIGN)
 
 
-# ── Extending NARRATIVE, PRESENT_TENSE, FOREIGN and IDENTITY_KEYS ────────────
+# ── Extending NARRATIVE, PRESENT_TENSE, FOREIGN, IDENTITY_KEYS, EXEMPTION_SECTIONS
 #
-# **Put every append to NARRATIVE, PRESENT_TENSE, FOREIGN and IDENTITY_KEYS, and
+# **Put every append to NARRATIVE, PRESENT_TENSE, FOREIGN, IDENTITY_KEYS and
+# EXEMPTION_SECTIONS, and
 # every comment you write about them, in the space between the two frozen rules
 # at the bottom of this block** — below `Nothing below this line is skeletor's`, above
 # `Skeletor's again below this line` — not directly under this heading. All
-# four constants are defined above, so every spelling reaches from there.
+# five constants are defined above, so every spelling reaches from there.
 #
 # skeletor renders nothing in that space, ever. That is the whole mechanism: a
 # three-way merge collides when two changes land at one insertion point, and an

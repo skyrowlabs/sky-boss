@@ -114,6 +114,10 @@ def stale(entries: dict[str, str], still_needed: Callable[[str], str | None]) ->
 RELEASES_WHEN = "releases_when"
 #: The one literal condition: the entry waits on a person's ruling, not a command.
 RULING = "ruling"
+#: The last key segment naming the pull request a hold keeps open:
+#: `path:label:pr: "#43"`, so `inbox` reports it as held rather than waiting (dream-doll).
+PULL = "pr"
+_PULL_NUMBER = re.compile(r"^#?(\d+)$")
 
 
 def conditions(entries: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
@@ -128,15 +132,27 @@ def conditions(entries: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]
         held, sep, last = key.rpartition(":")
         if sep and held and last == RELEASES_WHEN:
             found[held] = value
-        else:
+        elif not (sep and held and last == PULL):
             rest[key] = value
     return rest, found
 
 
+def pulls(entries: dict[str, str]) -> dict[int, str]:
+    """`{pull request number: the hold keeping it open}` from each `key:pr` entry; a malformed number is skipped."""
+    found: dict[int, str] = {}
+    for key, value in entries.items():
+        held, sep, last = key.rpartition(":")
+        number = _PULL_NUMBER.match(value.strip())
+        if sep and held and last == PULL and number:
+            found[int(number.group(1))] = held
+    return found
+
+
 def unconditioned(entries: dict[str, str]) -> list[str]:
-    """Conditions whose key is not itself an entry, so they release nothing."""
+    """Conditions and pull requests whose key is not itself an entry, so they belong to no hold."""
     rest, found = conditions(entries)
-    return sorted(key for key in found if key not in rest)
+    named = set(found) | set(pulls(entries).values())
+    return sorted(key for key in named if key not in rest)
 
 
 #: The sentence every consumer prints when it reports a stale entry. One copy,

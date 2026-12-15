@@ -24,7 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from scripts.allowlist import RULING, conditions, read
+from scripts.allowlist import RULING, conditions, pulls, read
 from scripts.paths import PROJECT_ROOT, SCAFFOLD_MANIFEST
 
 LIFT, HELD, UNASKED, PERSON = "may be lifted", "held", "could not ask", "waits on a person"
@@ -63,6 +63,19 @@ def recorded(root: Path = PROJECT_ROOT) -> dict[str, str]:
             found.update(conditions(read(path))[1])
         except _UNREADABLE:
             continue
+    return found
+
+
+def held_pulls(root: Path = PROJECT_ROOT) -> dict[int, tuple[str, str]]:
+    """`{pull request number: (hold key, its reason)}` across every allowlist; an unreadable one is skipped."""
+    found: dict[int, tuple[str, str]] = {}
+    for path in allowlists(root):
+        try:
+            entries = read(path)
+        except _UNREADABLE:
+            continue
+        rest, _ = conditions(entries)
+        found.update({number: (key, rest[key]) for number, key in pulls(entries).items() if key in rest})
     return found
 
 

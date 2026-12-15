@@ -8,7 +8,9 @@ a capped job files nothing more until somebody reads what it already filed.
 
 Beside the lanes it lists the open Dependabot pull requests waiting on a person:
 red on CI, held as a runtime major, or stopped by a cancelled run. Auto-merge
-handles the rest, so a green or running one is not listed.
+handles the rest, so a green or running one is not listed. One that a hold in
+`scripts/holds_allowlist.yaml` names (`path:label:pr`) is listed apart, as held by
+that decision, with its reason.
 
 It reads and never closes anything. A lane or listing it could not read is
 reported as unread, never as empty.
@@ -23,6 +25,7 @@ from datetime import UTC, datetime
 
 import click
 
+from scripts.holds import held_pulls
 from scripts.lanes import LANES, SESSION, SOURCE_CAP, drain_note, source_line
 
 from ._capture import open_captures
@@ -147,9 +150,17 @@ def waiting_row(pr: dict) -> dict | None:
 
 
 def read_waiting() -> list[dict] | None:
-    """The rows `inbox` lists, oldest first; `None` when the listing failed."""
+    """The rows `inbox` lists, oldest first, each with the hold naming it or None; `None` when the listing failed."""
     prs = open_dependabot_prs()
-    return None if prs is None else [row for row in map(waiting_row, prs) if row]
+    if prs is None:
+        return None
+    holds = held_pulls()
+    rows = [row for row in map(waiting_row, prs) if row]
+    return [{**row, "hold": _hold(holds.get(row["number"]))} for row in rows]
+
+
+def _hold(found: tuple[str, str] | None) -> dict | None:
+    return {"key": found[0], "reason": found[1]} if found else None
 
 
 def capped(lanes: dict[str, list[dict] | None]) -> dict[str, int]:
@@ -163,6 +174,21 @@ def capped(lanes: dict[str, list[dict] | None]) -> dict[str, int]:
         if source != SESSION:
             counts[source] = counts.get(source, 0) + 1
     return {source: n for source, n in counts.items() if n >= SOURCE_CAP}
+
+
+def _print_waiting(waiting: list[dict]) -> None:
+    open_rows = [pr for pr in waiting if not pr.get("hold")]
+    held = [pr for pr in waiting if pr.get("hold")]
+    if open_rows:
+        step(f"Dependabot — {len(open_rows)} waiting on a person")
+    for pr in open_rows:
+        age = "?" if pr["age_days"] is None else f"{pr['age_days']}d"
+        failed = f": {', '.join(pr['jobs'])}" if pr["jobs"] else ""
+        item(f"#{pr['number']} {pr['title']}  ({pr['state']}{failed}, {age}) {pr['reason']}")
+    if held:
+        step(f"Dependabot — {len(held)} held by a recorded decision")
+    for pr in held:
+        item(f"#{pr['number']} {pr['title']}  ({pr['hold']['key']}) {pr['hold']['reason']}")
 
 
 @click.command()
@@ -190,12 +216,7 @@ def inbox(as_json: bool) -> None:
         for issue in issues:
             age = "?" if issue["age_days"] is None else f"{issue['age_days']}d"
             item(f"#{issue['number']} {issue['title']}  ({issue['source']}, {age})")
-    if waiting:
-        step(f"Dependabot — {len(waiting)} waiting on a person")
-    for pr in waiting or []:
-        age = "?" if pr["age_days"] is None else f"{pr['age_days']}d"
-        failed = f": {', '.join(pr['jobs'])}" if pr["jobs"] else ""
-        item(f"#{pr['number']} {pr['title']}  ({pr['state']}{failed}, {age}) {pr['reason']}")
+    _print_waiting(waiting or [])
     detail()
     for source, count in sorted(at_cap.items()):
         warn(f"{source} is at its cap ({count} of {SOURCE_CAP}): it files nothing more until these are closed")
