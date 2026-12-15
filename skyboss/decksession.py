@@ -144,6 +144,13 @@ def join(name: str, agent: str, now: float | None = None) -> None:
         write(record)
 
 
+def leave(name: str, agent: str) -> None:
+    """Forget when `agent` joined, so a tab opened again under that name joins anew."""
+    record = load(name)
+    if record is not None and record.joined.pop(agent, None) is not None:
+        write(record)
+
+
 def joined_at(record: Record | None, agent: str) -> float:
     """When `agent` joined, else when the session was created: a migrated session knows no better."""
     if record is None:
