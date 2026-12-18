@@ -1,6 +1,6 @@
 ---
 name: feature
-description: Write, expand, or execute a plan in docs/TODO/. Takes an existing slug (execute mode) or a plain description (expand the plan that already owns it, or write a new one, then confirm and execute). Use when the user says "implement X", "work through X", "plan and build X", or describes a feature, a change to one, or a defect worth designing around.
+description: Write or expand a plan in docs/TODO/ under this repo's doc lifecycle — find the doc that already owns the work, reopen an archived plan, or write a new one — then confirm and execute it. Use when the user says "plan X", "write a plan for X", "expand the plan for X" or "reopen X", or describes a feature or a defect worth designing around before any plan exists. For "implement X" or "work through docs/TODO/<slug>.md", use /implement.
 ---
 
 # /feature — the plan driver
