@@ -10,13 +10,13 @@
 
 click>=8.5.1
 # scripts/rehearse_scheduled.py reads workflows with it.
-pyyaml>=6.0.4
+pyyaml>=6.0.5
 
 pytest>=9.2.0
 pytest-timeout>=2.4.0
 pytest-cov>=7.1.0
 # `test clock-ahead` moves the clock with it; without it that command has no subject.
-time-machine>=2.14
+time-machine>=3.6.0
 
 flake8==7.5.0
 black==26.12.0
