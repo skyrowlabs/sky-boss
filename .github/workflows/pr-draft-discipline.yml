@@ -71,7 +71,7 @@ name: PR Draft Discipline
 # the same reason no gate here can check any of this.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, ready_for_review]
 
 # `contents: read` is not decoration. Naming any scope sets every unnamed one to
@@ -79,16 +79,9 @@ on:
 # a public repository and failed with `Repository not found` in every private
 # one. `tests/test_workflow_permissions.py` holds the rule for every workflow.
 #
-# The checkout below takes the default ref, which under `pull_request_target`
-# is the repository's DEFAULT branch — not the pull request's base, which this
-# comment wrongly said for one release. GitHub runs this trigger in the default
-# branch's context, workflow file included, so a fix here reaches pull requests
-# into every branch once the default branch has it (measured across six trees,
-# before any release branch carried the fix). What matters for safety is the
-# other half: this job runs our code with a write token, never the pull
-# request's. Do not point the checkout at the head — that is the pattern this
-# trigger is notorious for, and it needs only `docs-only.cjs`, which the default
-# branch has.
+# Not `pull_request_target`: GitHub blocks that trigger in public repositories
+# (skeletor#21). Under `pull_request` a fork's token is read-only and could not
+# comment, so the job skips forks.
 permissions:
   contents: read
   pull-requests: write
@@ -100,7 +93,8 @@ jobs:
     # Not for a bot: nobody can act on advice to a Dependabot pull request.
     if: >-
       github.event.pull_request.draft == false && github.event.action == 'opened' &&
-      github.event.pull_request.user.type != 'Bot'
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
       - uses: actions/github-script@v9
