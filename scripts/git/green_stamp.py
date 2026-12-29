@@ -9,6 +9,7 @@ something no commit holds, and `--quick` skips the suites.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -22,6 +23,12 @@ STAMPS = "green-stamps"
 def _git(*args: str) -> str | None:
     done = subprocess.run(["git", *args], cwd=str(PROJECT_ROOT), capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _status() -> str | None:
+    """`git status --porcelain`, unstripped: a leading space is part of its first entry."""
+    done = subprocess.run(["git", "status", "--porcelain"], cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+    return done.stdout if done.returncode == 0 else None
 
 
 def clean_tree() -> str | None:
@@ -68,15 +75,35 @@ def stamp_path(tree: str) -> Path:
     return PROJECT_ROOT / (_git("rev-parse", "--git-common-dir") or ".git") / STAMPS / tree
 
 
-def record(start: Snapshot) -> None:
-    """Stamp the tree the gates started on, if it was clean then and the checkout still is that tree."""
+#: How many names a refusal to stamp prints before it only counts the rest.
+SHOWN = 5
+
+
+def _some(names: list[str]) -> str:
+    rest = f" and {len(names) - SHOWN} more" if len(names) > SHOWN else ""
+    return ", ".join(names[:SHOWN]) + rest
+
+
+def record(start: Snapshot, drifted: Sequence[tuple[list[str], str]] = ()) -> None:
+    """Stamp the tree the gates started on, if it was clean then and the checkout still is that tree.
+
+    `drifted` is `scripts/installs.py`'s answer. Packages off their pins leave the run
+    green and unstamped: it graded versions CI does not install.
+    """
     found = moved(start)
     if found is not None and found[0]:
         detail("Not stamped: HEAD's files changed during the run, so it graded no one commit.")
         return
     tree = start.tree if start.clean else None
     if tree is None or clean_tree() != tree:
-        detail("Not stamped: the checkout had uncommitted changes, so this run proves nothing about a commit.")
+        dirty = [entry[3:] for entry in (_status() or "").splitlines()]
+        named = f": {_some(dirty)}" if dirty else ", which are gone now"
+        detail(f"Not stamped: the checkout had uncommitted changes{named}. This run proves nothing about a commit.")
+        return
+    if drifted:
+        for packages, fix in drifted:
+            detail(f"Not stamped: {len(packages)} installed package(s) do not match their pins: {_some(packages)}")
+            detail(f"  {fix}")
         return
     stamp = stamp_path(tree)
     try:

@@ -41,6 +41,20 @@ def recorded_hashes(path: Path = SCAFFOLD_MANIFEST) -> dict[str, str] | None:
     return files
 
 
+def recorded_arg(flag: str, path: Path = SCAFFOLD_MANIFEST) -> str | None:
+    """The value the manifest records for a scaffold flag, or `None` without one or without a readable manifest."""
+    try:
+        args = json.loads(path.read_text(encoding="utf-8")).get("args") or []
+    except _UNREADABLE:
+        return None
+    for at, arg in enumerate(args):
+        if arg == flag:
+            return args[at + 1] if at + 1 < len(args) else None
+        if arg.startswith(f"{flag}="):
+            return arg.partition("=")[2]
+    return None
+
+
 def skeletor_wrote(path: Path | str, manifest: Path = SCAFFOLD_MANIFEST) -> bool | None:
     """Whether the scaffolder wrote `path`; `None` when there is no manifest to ask."""
     names = scaffolded_paths(manifest)

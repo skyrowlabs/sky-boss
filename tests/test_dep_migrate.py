@@ -49,6 +49,7 @@ def world(monkeypatch):
         monkeypatch.setattr(agent_runner, "current_branch", lambda: "main")
         monkeypatch.setattr(agent_runner, "tree_is_clean", lambda: True)
         monkeypatch.setattr(agent_runner, "agent_argv", lambda prompt: ["agent", prompt])
+        monkeypatch.setattr(agent_runner.shutil, "which", lambda name: name)
         monkeypatch.delenv(agent_runner.AGENT_CMD_VAR, raising=False)
         monkeypatch.setattr(dep_migrate.run_ledger, "record", made.recorded.append)
         return made
@@ -114,3 +115,12 @@ def test_a_custom_agent_command_bounds_itself(world, monkeypatch):
 def test_the_merge_workflow_writes_the_label_this_job_reads():
     workflow = (PROJECT_ROOT / ".github" / "workflows" / "dependabot-auto-merge.yml").read_text(encoding="utf-8")
     assert workflow.count(f"labels: ['{dep_migrate.RUNTIME_MAJOR_LABEL}']") == 2, "both merge paths label it"
+
+
+def test_an_agent_this_host_cannot_start_labels_nothing(world, monkeypatch):
+    """A green suite would otherwise label the pull request `migration-not-needed`, which takes it out of the queue."""
+    made = world(held=[held(1)])
+    monkeypatch.setattr(agent_runner.shutil, "which", lambda name: None)
+    assert dep_migrate.run(base_branch="main") == 0
+    assert made.recorded[0].outcome == "declined" and "not on PATH" in made.recorded[0].reason
+    assert not calls(made, "gh", "pr", "edit") and not calls(made, "git", "switch")

@@ -11,8 +11,8 @@ Two stages, and keeping them apart is the whole design:
 A job that skips collection and asks an agent to go and look produces a
 different answer every night, and none of them can be checked.
 
-Copy this file's shape for a new job: collect into a plain dict, hand it to
-`agent_runner.run_triage`, return its exit code.
+Copy this file's shape for a new job: collect into a plain dict, hand the function
+to `agent_runner.run_triage`, return its exit code.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def collect() -> dict[str, object]:
 
 
 def main() -> int:
-    return agent_runner.run_triage("repo-report", collect())
+    return agent_runner.run_triage("repo-report", collect)
 
 
 if __name__ == "__main__":

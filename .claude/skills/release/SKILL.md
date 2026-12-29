@@ -22,7 +22,7 @@ Run every gate the release PR will run, locally, against the tree being shipped.
 git fetch origin develop
 git status --porcelain           # must be clean — a dirty tree grades the wrong thing
 git rev-parse HEAD origin/develop   # must match
-dev check pre-push
+./dev check pre-push
 ```
 
 **Refuse to proceed if HEAD is not `origin/develop`.** A release gate run
@@ -37,7 +37,7 @@ inside a window goes red on a calendar day, not on a commit, so nothing else her
 finds it before it does:
 
 ```bash
-dev test clock-ahead 30      # use your product's longest date window if it is longer
+./dev test clock-ahead 30      # use your product's longest date window if it is longer
 ```
 
 Red → stop, as above. Exit 3 is `no subject`: report it and go on. Report the
@@ -64,7 +64,7 @@ The window that is about to close is `<previous tag>..HEAD`. Get it from one
 place:
 
 ```bash
-dev docs release-window
+./dev docs release-window
 ```
 
 1. Spawn the documenter with `--mode=repository-report --release=<the new tag>`
@@ -113,7 +113,7 @@ in a tree scaffolded from here, so nothing showed the gap.
 Once the tag lands:
 
 ```bash
-dev docs freeze-release --tag <tag>   # archive editions, re-anchor regular/, rebuild the index
+./dev docs freeze-release --tag <tag>   # archive editions, re-anchor regular/, rebuild the index
 ```
 
 Then back-merge, so `develop` carries the release commit and the next

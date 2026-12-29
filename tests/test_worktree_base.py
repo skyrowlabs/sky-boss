@@ -77,3 +77,17 @@ def test_a_tree_with_no_identity_keys_copies_its_env_unchanged(pinned, monkeypat
     monkeypatch.setattr(worktree, "IDENTITY_KEYS", ())
     assert worktree._copy_env(source, target) == []
     assert target.read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize(("behind", "linked"), [([], True), (["starlette 1.0 (requirements.txt wants >=1.1)"], False)])
+def test_a_venv_behind_its_own_requirements_is_not_lent(tmp_path, monkeypatch, capsys, behind, linked):
+    """sky.boss: both trees asked for the same versions, and the venv held neither tree's."""
+    primary, target = tmp_path / "primary", tmp_path / "target"
+    (primary / ".venv").mkdir(parents=True)
+    target.mkdir()
+    monkeypatch.setattr(worktree, "PROJECT_ROOT", primary)
+    monkeypatch.setattr(worktree, "python_drift", lambda python, root: behind)
+    worktree._link_venv(target)
+    assert (target / ".venv").is_symlink() is linked
+    printed = capsys.readouterr()
+    assert linked or behind[0] in printed.out + printed.err

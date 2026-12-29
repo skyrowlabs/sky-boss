@@ -14,7 +14,7 @@ pytestmark = [pytest.mark.unit]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.lanes import LANES, SESSION, SOURCE_CAP, source_line  # noqa: E402
+from scripts.lanes import ATTEMPT_MARKER, LANES, MAX_ATTEMPTS, SESSION, SOURCE_CAP, source_line  # noqa: E402
 from tests.shell import module  # noqa: E402
 
 inbox = module("inbox")
@@ -137,6 +137,16 @@ def test_a_job_at_its_cap_is_named_and_a_person_never_is(monkeypatch):
     mine = [issue(n, "nightly") for n in range(SOURCE_CAP)] + [issue(99)]
     monkeypatch.setattr(inbox, "open_captures", lambda lane: mine)
     assert inbox.capped(inbox.read_lanes()) == {"nightly": SOURCE_CAP}, "every lane lists them; each counts once"
+
+
+def test_an_issue_with_its_attempts_spent_is_named_only_where_a_drainer_skips_it(quiet_gh, monkeypatch):
+    spent = {**issue(5), "comments": [{"body": f"{ATTEMPT_MARKER}\nAttempt"}] * MAX_ATTEMPTS}
+    monkeypatch.setattr(inbox, "open_captures", lambda lane: [spent, issue(6)] if lane is LANES[0] else [])
+    monkeypatch.setattr(inbox, "drainer_of", lambda lane: object())
+    output = CliRunner().invoke(inbox.inbox, []).output
+    assert "parked after 3 attempts: #5\n" in output and f"report {LANES[0].drainer_job} --issue" in output
+    monkeypatch.setattr(inbox, "drainer_of", lambda lane: None)
+    assert "parked" not in CliRunner().invoke(inbox.inbox, []).output
 
 
 def test_an_unread_lane_is_never_reported_as_an_empty_inbox(quiet_gh, monkeypatch):

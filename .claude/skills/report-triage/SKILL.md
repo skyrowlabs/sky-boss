@@ -98,13 +98,13 @@ which edition a row came from. For an in-flight edition, `<tag>` is the release
 its window starts from.
 
 ```bash
-dev bug "<one line>" \
+./dev bug "<one line>" \
   --finding "From <report>-<tag>: <path:line + what is wrong, re-checked at <sha>>" \
   --reproduce "<exact command; observed vs expected>" \
   --scope "<what is in, and what is explicitly out>" \
   --acceptance "<the assertions; the command that must pass>"
 
-dev task "<one line>" \
+./dev task "<one line>" \
   --what "<the change, in terms of the files it touches>" \
   --why "From <report>-<tag>: <what is worse today without it>" \
   --acceptance "<the assertions; the command that must pass>"

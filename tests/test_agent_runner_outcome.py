@@ -315,3 +315,31 @@ def test_a_collection_too_large_is_declined_not_cut(tree, monkeypatch):
     agent_runner.run_triage(JOB.key, {"blob": "x" * agent_runner.COLLECTED_MAX}, base_branch="main")
     row = run_ledger.last_run(JOB.key)
     assert row is not None and row["outcome"] == "declined" and "too large" in row["reason"], row
+
+
+@pytest.mark.parametrize("dry", [False, True])
+def test_a_publishing_job_collects_after_its_fast_forward(tree, monkeypatch, dry):
+    """node-zero and sky.boss: the prompt described one commit and the agent started on a later one."""
+    order = []
+    monkeypatch.setattr(agent_runner, "AUTO_PUSH", {JOB.key})
+    monkeypatch.setattr(agent_runner, "dry_run", lambda: dry)
+    monkeypatch.setattr(agent_runner, "_follow_up", lambda job, branch: order.append("follow up"))
+    monkeypatch.setattr(agent_runner, "_catch_up", lambda branch: order.append("catch up"))
+    monkeypatch.setattr(agent_runner, "agent_argv", lambda prompt: ["true"])
+    agent_runner.run_triage(JOB.key, lambda: order.append("collect") or {}, base_branch="main")
+    assert order == (["collect"] if dry else ["follow up", "catch up", "collect"])
+
+
+def test_a_refused_tree_is_never_collected_from(tree, monkeypatch):
+    called = []
+    agent_runner.run_triage(JOB.key, lambda: called.append(1) or {}, base_branch="elsewhere")
+    assert called == []
+
+
+def test_the_shipped_report_job_hands_over_its_collector(monkeypatch):
+    from scripts.reporting import repo_report
+
+    given = []
+    monkeypatch.setattr(repo_report.agent_runner, "run_triage", lambda key, collect: given.append(collect) or 0)
+    repo_report.main()
+    assert given == [repo_report.collect]

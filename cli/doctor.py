@@ -38,7 +38,7 @@ from urllib.parse import quote
 import click
 import yaml
 
-from scripts import holds, repo_settings
+from scripts import holds, manifest, repo_settings
 from scripts.lanes import job_registry
 from scripts.paths import GITHUB_DIR, RELEASES_DIR, SCRIPTS_DIR, is_foreign
 from scripts.yaml_text import uncommented
@@ -247,13 +247,18 @@ def classify(context: str, jobs: list[Job]) -> str:
     return "leg" if leg else ""
 
 
+def _absent(error: Unreadable) -> bool:
+    """Whether GitHub said the branch does not exist, which it words apart from one that is not protected."""
+    return error.status == 404 and "Branch not found" in str(error)
+
+
 def required_contexts(branch: str) -> list[str]:
-    """The status checks `branch`'s protection requires; empty when it requires none."""
+    """The status checks `branch`'s protection requires; empty when it requires none. Raises for an absent branch."""
     try:
         # Concatenated, not an f-string: doubled braces would read as a scaffold placeholder.
         found = gh_api("repos/{owner}/{repo}/branches/" + branch + "/protection/required_status_checks")
     except Unreadable as error:
-        if error.status == 404:
+        if error.status == 404 and not _absent(error):
             return []
         raise
     return list(found.get("contexts") or []) or [check["context"] for check in found.get("checks", [])]
@@ -265,6 +270,8 @@ def required_checks(branch: str) -> Fact:
     try:
         contexts = required_contexts(branch)
     except Unreadable as error:
+        if _absent(error):
+            return Fact(name, NOT_APPLICABLE, f"GitHub has no branch called {branch}")
         return Fact(name, UNKNOWN, str(error))
     if not contexts:
         return Fact(name, OK, f"{branch} requires no checks, so none can wait forever")
@@ -315,6 +322,10 @@ def backmerge() -> Fact:
             "repos/{owner}/{repo}/compare/" + quote(BASE_BRANCH, safe="") + "..." + quote(RELEASE_BRANCH, safe="")
         )
     except Unreadable as error:
+        # A comparison's 404 does not say which side is missing, so each is asked for.
+        gone = [b for b in (BASE_BRANCH, RELEASE_BRANCH) if error.status == 404 and _gone(b)]
+        if gone:
+            return Fact(name, NOT_APPLICABLE, f"GitHub has no branch called {' or '.join(gone)}")
         return Fact(name, UNKNOWN, str(error))
     ahead = int(compared.get("ahead_by") or 0)
     if not ahead:
@@ -337,6 +348,14 @@ def backmerge() -> Fact:
         f"({'; '.join(s for s in subjects if s)}) — merge {RELEASE_BRANCH} back, or the next release "
         "re-proposes the bump",
     )
+
+
+def _gone(branch: str) -> bool:
+    try:
+        gh_api("repos/{owner}/{repo}/branches/" + quote(branch, safe=""))
+    except Unreadable as error:
+        return _absent(error)
+    return False
 
 
 def _branch_exists(branch: str) -> bool:
@@ -451,6 +470,24 @@ def repository_settings(repo: dict | None = None) -> list[Fact]:
         empty = f"empty — {APPLY} writes the tagline"
         facts.append(Fact("repository description", PROBLEM, empty))
     return facts
+
+
+def recorded_visibility(repo: dict | None = None) -> Fact:
+    """`.skeletor.json`'s `--visibility` is GitHub's. It renders the README badge, and nothing moves it on a flip."""
+    name = "the recorded visibility is GitHub's"
+    recorded = manifest.recorded_arg("--visibility")
+    if recorded is None:
+        return Fact(name, NOT_APPLICABLE, "no .skeletor.json here records one")
+    try:
+        actual = (_repo(repo).get("visibility") or "").lower()
+    except Unreadable as error:
+        return Fact(name, UNKNOWN, str(error))
+    if not actual:
+        return Fact(name, UNKNOWN, "GitHub did not report it")
+    if actual == recorded:
+        return Fact(name, OK, actual)
+    fix = f"skeletor-upgrade . --set-arg visibility={actual} --dry-run"
+    return Fact(name, PROBLEM, f"recorded {recorded}, and GitHub says {actual} — `{fix}` shows what moving it changes")
 
 
 def dependabot_alerts(repo: dict | None = None) -> Fact:
@@ -908,6 +945,7 @@ def gather() -> list[Fact]:
         backmerge(),
         codeowners(),
         *repository_settings(repo),
+        recorded_visibility(repo),
         dependabot_alerts(repo),
         security_updates(repo),
         coverage_runners_enabled(),

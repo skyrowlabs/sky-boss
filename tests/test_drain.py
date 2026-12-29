@@ -61,6 +61,7 @@ def world(monkeypatch):
         monkeypatch.setattr(agent_runner, "agent_argv", lambda prompt: ["agent", prompt])
         monkeypatch.setattr(drain.run_ledger, "record", made.recorded.append)
         monkeypatch.setattr(drain, "ISSUES_PER_RUN", {})
+        monkeypatch.setattr(agent_runner.shutil, "which", lambda name: name)
         return made
 
     return install
@@ -93,6 +94,24 @@ def test_an_issue_with_an_open_draft_or_spent_attempts_is_skipped(world):
     made = world(issues=[issue(1), issue(2, comments=drain.MAX_ATTEMPTS)], heads=[drain.branch_for(DRAIN, 1)])
     drain.run(DRAIN, base_branch="main")
     assert not made.agent_ran and made.recorded[0].outcome == "declined"
+    assert "parked after 3 attempts: #2 " in made.recorded[0].reason and "#1" not in made.recorded[0].reason
+
+
+def test_a_parked_issue_is_named_beside_the_one_worked(world, capsys):
+    made = world(issues=[issue(1, comments=drain.MAX_ATTEMPTS), issue(2)])
+    drain.run(DRAIN, base_branch="main")
+    assert drafted(made) == [drain.branch_for(DRAIN, 2)]
+    printed = capsys.readouterr()
+    assert "parked after 3 attempts: #1 " in printed.out + printed.err
+
+
+def test_an_agent_this_host_cannot_start_spends_no_attempt(world, monkeypatch):
+    made = world(issues=[issue(1), issue(2)])
+    monkeypatch.setattr(agent_runner.shutil, "which", lambda name: None)
+    assert drain.run(DRAIN, base_branch="main") == 0
+    assert [(r.outcome, r.agent_ran) for r in made.recorded] == [("declined", False)]
+    assert "not on PATH" in made.recorded[0].reason
+    assert not any(c[:3] == ["gh", "issue", "comment"] or c[:2] == ["git", "switch"] for c in made.calls)
 
 
 def test_a_dry_run_names_the_issue_and_records_nothing(world, monkeypatch):
@@ -126,6 +145,7 @@ def test_a_non_zero_exit_is_a_failure_not_a_decline(world):
     assert drain.run(DRAIN, base_branch="main") == 1
     assert not any(c[:3] == ["gh", "pr", "create"] for c in made.calls)
     assert made.recorded[0].outcome == "failed"
+    assert made.recorded[0].agent_ran, "a null seat beside a cost says no agent ran, and one did (sky.vault)"
 
 
 def test_a_usage_cap_fails_the_run_but_spends_no_attempt(world):
@@ -249,6 +269,57 @@ def test_another_issues_draft_does_not_hold_this_one(world):
     assert drafted(made) == [drain.branch_for(DRAIN, 1)]
 
 
+def test_each_issue_starts_from_what_origin_holds_then(tmp_path, monkeypatch):
+    """Real git (node-zero, sky.boss): origin moves before the run and again between its two issues."""
+    runs, reasons, starts = [], [], []
+
+    def git(cwd, *args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        done = subprocess.run(["git", *identity, *args], cwd=cwd, check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    origin, work, other = tmp_path / "origin.git", tmp_path / "work", tmp_path / "other"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    for clone in (work, other):
+        git(tmp_path, "clone", "-q", str(origin), str(clone))
+        git(clone, "switch", "-q", "-C", "main")
+    git(other, "commit", "-q", "--allow-empty", "-m", "first")
+    git(other, "push", "-q", "origin", "main")
+    git(work, "pull", "-q", "origin", "main")
+    behind = git(work, "rev-parse", "HEAD")
+
+    def advance():
+        git(other, "commit", "-q", "--allow-empty", "-m", "merged meanwhile")
+        git(other, "push", "-q", "origin", "main")
+        return git(other, "rev-parse", "HEAD")
+
+    tips = [advance()]
+
+    def run(argv, **kwargs):
+        if argv[0] == "agent":
+            starts.append(git(work, "rev-parse", "HEAD"))
+            git(work, "commit", "-q", "--allow-empty", "-m", "the fix")
+            tips.append(advance())
+            return subprocess.CompletedProcess(argv, 0, "done", "")
+        if argv[0] == "gh":
+            out = json.dumps([issue(1), issue(2)]) if argv[1:3] == ["issue", "list"] else "[]"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return subprocess.run(argv, **{**kwargs, "cwd": str(work)})
+
+    monkeypatch.setattr(drain.shellout, "run", run)
+    monkeypatch.setattr(agent_runner.shutil, "which", lambda name: name)
+    monkeypatch.setattr(agent_runner, "agent_argv", lambda prompt: ["agent"])
+    monkeypatch.setattr(drain.run_ledger, "record", lambda row: (runs.append(row.outcome), reasons.append(row.reason)))
+    monkeypatch.setattr(drain, "ISSUES_PER_RUN", {})
+    assert drain.run(DRAIN, base_branch="main") == 0, reasons
+    assert starts == tips[:2] and behind not in starts
+    assert git(work, "rev-parse", "main") == behind, "the checkout itself is never moved"
+    git(work, "remote", "set-url", "--push", "origin", str(origin))
+    monkeypatch.setattr(drain, "free_branch", lambda *_: "agent/task/9")
+    git(work, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    assert drain.run(DRAIN, base_branch="main") == 1 and "could not fetch main" in reasons[-1]
+
+
 def test_a_leftover_branch_is_stepped_past_and_kept(tmp_path, monkeypatch):
     """Real git: one leftover here, one only on origin, and issue 510's, which is not issue 51's."""
 
@@ -275,5 +346,6 @@ def test_the_run_uses_the_free_name_throughout(world, monkeypatch):
     made = world(issues=[issue(1)])
     monkeypatch.setattr(drain, "free_branch", lambda *_: "agent/task/1-2")
     drain.run(DRAIN, base_branch="main")
-    assert ["git", "switch", "-c", "agent/task/1-2"] in made.calls and drafted(made) == ["agent/task/1-2"]
+    switched = next(c for c in made.calls if c[:3] == ["git", "switch", "--no-track"])
+    assert switched[4] == "agent/task/1-2" and drafted(made) == ["agent/task/1-2"]
     assert ["git", "push", "-u", "origin", "agent/task/1-2"] in made.calls

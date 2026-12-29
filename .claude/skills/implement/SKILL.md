@@ -86,7 +86,7 @@ Spawn the documenter with the same changed-file list. Collect its summary.
 The spec must leave `docs/TODO/`. One command does the whole sequence:
 
 ```bash
-dev docs file <slug> --category <category>
+./dev docs file <slug> --category <category>
 ```
 
 It refuses a plan with unchecked tasks (`(~operator)` and `(~deferred)` excepted)
@@ -98,8 +98,8 @@ spec (`../reports/x.md` now needs `../../`) and every link elsewhere that
 pointed at its old path.
 
 ```bash
-dev check doc-refs     # docs/* paths cited from source comments
-dev check doc-links    # relative markdown links, and #fragments
+./dev check doc-refs     # docs/* paths cited from source comments
+./dev check doc-links    # relative markdown links, and #fragments
 ```
 
 **Repoint, never delete.** A link whose target is genuinely gone gets its
@@ -134,7 +134,7 @@ Verify before reporting success, then report:
 
 ```bash
 ls docs/TODO/<slug>.md 2>&1 | grep -q "No such file" && echo "✅ filed" || echo "❌ NOT filed"
-dev docs index --check
+./dev docs index --check
 ```
 
 ```
@@ -186,10 +186,10 @@ Take one when a condition holds, not as a precaution:
 | You need a long-running stack while somebody else edits | A stack that bind-mounts the checkout can deadlock on a write beneath a mounted path. |
 
 ```bash
-dev worktree new ../<slug>-<task> -b <branch>
-dev worktree list        # what exists
-dev worktree holders     # what is holding one open
-dev worktree drop ../<slug>-<task>
+./dev worktree new ../<slug>-<task> -b <branch>
+./dev worktree list        # what exists
+./dev worktree holders     # what is holding one open
+./dev worktree drop ../<slug>-<task>
 ```
 
 **Remove it when the work is done**, and let `drop` refuse rather than forcing
