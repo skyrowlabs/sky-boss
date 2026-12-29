@@ -129,7 +129,8 @@ bypass. Open the back-merge as a pull request from `main`, report it,
 and stop; a human merges it with a merge commit, never a squash.
 
 Report: tag, what shipped, where the frozen editions went, and anything left
-open.
+open. Then offer `/report-triage` on `docs/reports/releases/<tag>/`: the editions
+just frozen are what it reads.
 
 ## Phase F — Attach the builds (only if the tree declares them)
 

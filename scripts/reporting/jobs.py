@@ -279,7 +279,7 @@ def in_first_week(when: datetime | None = None) -> bool:
 #: Every entry ships its module, prompt and heartbeat variable, because a
 #: registry naming modules that do not exist is red on arrival. `repo-report` is
 #: the worked example to copy. The two drainers work the capture lanes in
-#: `scripts/lanes.py` (one issue each per run, a draft pull request each) and ship
+#: `scripts/lanes.py` (up to `ISSUES_PER_RUN` each run, a draft pull request each) and ship
 #: switched off in `reporting_schedule_allowlist.yaml`; `overnight` reports on
 #: the night, every night, with no agent.
 #:
@@ -350,6 +350,11 @@ AGENT_TOOLS: dict[str, tuple[str, ...]] = {}
 #: tree adds the key: it merges unreviewed and unattended, on this host's credentials.
 AUTO_PUSH: set[str] = set()
 
+#: How many issues a lane drainer works in one run, oldest first, by job key. A run
+#: ends sooner on a failed issue, or when its time budget (`drain.py`) is spent.
+DEFAULT_ISSUES_PER_RUN = 3
+ISSUES_PER_RUN: dict[str, int] = {}
+
 #: **Add your own jobs, and any grant, as an append, in the space between the two
 #: frozen rules at the end of this section.** An entry edited into the list above is a
 #: change beside every entry a release adds, so it conflicts; an append does not.
@@ -358,6 +363,7 @@ AUTO_PUSH: set[str] = set()
 #:     JOBS += [Job(key="nightly-check", module="nightly_check", cadence="nightly 01:00", cron="0 1 * * *", writes="—")]
 #:     AGENT_TOOLS["repo-report"] = ("Bash(./dev docs *)",)
 #:     AUTO_PUSH.add("repo-report")
+#:     ISSUES_PER_RUN["agent-fix"] = 1
 
 
 # ── Extending JOBS ───────────────────────────────────────────────────────────

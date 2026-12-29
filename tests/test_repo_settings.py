@@ -13,6 +13,7 @@ pytestmark = [pytest.mark.unit]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import repo_settings  # noqa: E402
+from scripts.lanes import LANES  # noqa: E402
 from tests.scanning import scanned  # noqa: E402
 from tests.shell import module  # noqa: E402
 
@@ -79,6 +80,9 @@ def test_settings_previews_and_writes_only_with_apply(monkeypatch):
     assert put[:2] == ("PUT", f"{REPO}/vulnerability-alerts")
     assert updates[:2] == ("PUT", f"{REPO}/automated-security-fixes"), "security updates follow alerts"
     assert all(call[:2] == ("POST", f"{REPO}/labels") for call in labels)
+    sent = {call[2]["name"]: call[2] for call in labels}
+    for lane in scanned(LANES, "capture lanes"):
+        assert sent[lane.label] == {"name": lane.label, "color": lane.color, "description": lane.description}
 
 
 def test_alerts_off_is_a_problem_and_on_is_fine(monkeypatch):
@@ -134,4 +138,11 @@ def test_a_label_a_workflow_adds_is_wanted_too(tmp_path):
         "      # addLabels({ labels: ['commented'] })\n",
         encoding="utf-8",
     )
-    assert scanned(repo_settings.labels_wanted(tmp_path), "labels", least=2) == ["dependencies", "runtime-major"]
+    wanted = scanned(repo_settings.labels_wanted(tmp_path), "labels", least=2)
+    assert wanted == ["dependencies", "runtime-major", *(lane.label for lane in LANES)]
+
+
+def test_a_missing_lane_label_is_a_problem_the_doctor_names(monkeypatch):
+    stub(monkeypatch, WANTED)
+    fact = doctor.labels_exist()
+    assert fact.state == doctor.PROBLEM and all(lane.label in fact.detail for lane in scanned(LANES, "capture lanes"))

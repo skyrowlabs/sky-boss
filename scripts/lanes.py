@@ -7,9 +7,9 @@ way to agree:
 * ``cli/bug.py`` and ``cli/task.py``, which file into one.
 * ``scripts/gen_vscode_queries.py``, which renders the editor's issue views from
   the set — so a lane that exists is a lane you can see.
-* ``gh label create``, run once per lane at setup, because a label that does not
-  exist makes ``gh issue create --label`` fail with a message about the label
-  rather than about the capture.
+* ``dev settings --apply``, which creates every lane's label at setup, and
+  ``dev doctor``, which names a missing one. In a tree that ran neither, the
+  first capture into a lane creates its label.
 * ``tests/test_lanes.py``, which is what makes the three above provably one set.
 
 **Why a registry rather than a constant in each command.** The template shipped

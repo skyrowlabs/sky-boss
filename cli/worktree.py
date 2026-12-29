@@ -23,7 +23,8 @@ from .helpers import PROJECT_ROOT, detail, fail, git, item, line, ok, run
 # Bootstrap only: `scripts/` is not a package on the path for a CLI module.
 sys.path.insert(0, str(PROJECT_ROOT))
 from scripts import tree_lock  # noqa: E402
-from scripts.paths import REQUIREMENTS  # noqa: E402
+from scripts.identity import ASSIGNMENT  # noqa: E402
+from scripts.paths import IDENTITY_KEYS, REQUIREMENTS  # noqa: E402
 
 #: tests/test_cli_smoke.py runs this module's argument-less commands for real.
 SMOKE_EXECUTES = True
@@ -148,6 +149,30 @@ def start_point(base: str) -> str:
     return f"origin/{base}"
 
 
+#: Written above each line `worktree new` comments out of a copied `.env`.
+_PRIMARY_PIN_NOTE = "# This named the primary's stack. Set this tree's own value here (scripts/identity.py)."
+
+
+def _copy_env(source: Path, target: Path) -> list[str]:
+    """Copy the primary's `.env`, commenting out its `IDENTITY_KEYS`; returns the keys it held back.
+
+    A copied pin makes the new tree act on the primary's stack, and agrees with
+    an inherited one, so `scripts/identity.py` has nothing to refuse.
+    """
+    shutil.copy2(source, target)  # first, so the file keeps the primary's mode
+    out, held_back = [], []
+    for raw in source.read_bytes().decode("utf-8", "surrogateescape").splitlines(keepends=True):
+        match = ASSIGNMENT.match(raw.rstrip("\r\n"))
+        if match and match.group(1) in IDENTITY_KEYS:
+            held_back.append(match.group(1))
+            out.append(f"{_PRIMARY_PIN_NOTE}\n# {raw}")
+        else:
+            out.append(raw)
+    if held_back:
+        target.write_bytes("".join(out).encode("utf-8", "surrogateescape"))
+    return list(dict.fromkeys(held_back))
+
+
 @click.group()
 def worktree() -> None:
     """Linked worktrees — one checkout per branch."""
@@ -181,8 +206,10 @@ def new(path: str, branch: str, base: str) -> None:
     # boot is a tree whose suite silently skips everything.
     env = PROJECT_ROOT / ".env"
     if env.exists():
-        shutil.copy2(env, target / ".env")
+        held_back = _copy_env(env, target / ".env")
         item("copied .env")
+        if held_back:
+            item(f"commented out {', '.join(held_back)} in it — set this tree's own value")
 
     # The .venv is the same class of untracked-but-required, and its absence is
     # louder than a skip: `pyrightconfig.json` pins the interpreter with

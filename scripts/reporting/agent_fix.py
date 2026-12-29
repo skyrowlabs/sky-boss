@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`agent-fix` — work one issue from the `bug` lane into a draft pull request.
+"""`agent-fix` — work issues from the `bug` lane into draft pull requests.
 
 A binding over `drain.py`, which holds the stages and the reasons for their order.
 """
@@ -16,8 +16,8 @@ from scripts.reporting import drain  # noqa: E402
 DRAIN = drain.Drain(job_key="agent-fix", lane_key="bug")
 
 
-def main() -> int:
-    return drain.run(DRAIN)
+def main(issue: int | None = None) -> int:
+    return drain.run(DRAIN, issue=issue)
 
 
 if __name__ == "__main__":

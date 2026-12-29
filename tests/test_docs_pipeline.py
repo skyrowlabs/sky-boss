@@ -64,7 +64,7 @@ def test_only_a_claim_about_a_folder_routes_it(row, folder, tmp_path, monkeypatc
     routes three folders that way and no other, so the pattern could not simply
     be tightened. A deeper README routes its own folder and never a parent.
 
-    The failure was permissive, which is why nothing caught it: `stranded()`
+    The failure was permissive, which is why nothing caught it: `unrouted()`
     under-reported and the gate stayed green over a folder nothing points at —
     the thing this check exists to remove, one door along.
     """

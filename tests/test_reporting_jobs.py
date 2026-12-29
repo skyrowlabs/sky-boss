@@ -277,10 +277,10 @@ def test_agent_argv_honours_the_override(monkeypatch):
 
 def test_every_tool_grant_names_a_job():
     """An exemption is checked against what it exempts: a grant for a removed job is stale."""
-    from scripts.reporting.jobs import AGENT_TOOLS, AUTO_PUSH
+    from scripts.reporting.jobs import AGENT_TOOLS, AUTO_PUSH, ISSUES_PER_RUN
 
-    stale = sorted((set(AGENT_TOOLS) | AUTO_PUSH) - set(JOBS_BY_KEY))
-    assert not stale, f"AGENT_TOOLS or AUTO_PUSH name jobs that do not exist: {stale}"
+    stale = sorted((set(AGENT_TOOLS) | AUTO_PUSH | set(ISSUES_PER_RUN)) - set(JOBS_BY_KEY))
+    assert not stale, f"AGENT_TOOLS, AUTO_PUSH or ISSUES_PER_RUN name jobs that do not exist: {stale}"
 
 
 def test_a_grant_reaches_the_default_command_and_not_an_override(monkeypatch):
@@ -450,3 +450,23 @@ def test_cron_check_on_an_empty_crontab_is_green_only_when_every_job_is_held(mon
     monkeypatch.setattr(shellout, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, "", ""))
     result = CliRunner().invoke(module("report").report, ["cron", "--check"])
     assert result.exit_code == (0 if held == "every" else 1), result.output
+
+
+def test_only_a_lane_drainer_takes_an_issue_and_it_reaches_the_job(monkeypatch):
+    import importlib
+
+    from click.testing import CliRunner
+
+    from tests.shell import module
+
+    report = module("report")
+    drainers = {lane.drainer_job for lane in LANES}
+    takes = {key for key in JOBS_BY_KEY if any(p.name == "issue" for p in report.report.commands[key].params)}
+    assert takes == drainers & set(JOBS_BY_KEY) and takes
+    for key in sorted(takes):
+        given = []
+        job_module = importlib.import_module(f"scripts.reporting.{JOBS_BY_KEY[key].module}")
+        monkeypatch.setattr(job_module.drain, "run", lambda _drain, issue=None, seen=given: seen.append(issue) or 0)
+        assert CliRunner().invoke(report.report, [key, "--issue", "7"]).exit_code == 0
+        assert CliRunner().invoke(report.report, [key]).exit_code == 0
+        assert given == [7, None]

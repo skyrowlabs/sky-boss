@@ -88,8 +88,21 @@ def settled(checks: list[dict], previous: list | None) -> tuple[list, bool]:
     return signature, done
 
 
+def _verdict(check: dict) -> str:
+    return _upper(check, "conclusion") or _upper(check, "state")
+
+
 def failed(checks: list[dict]) -> list[str]:
-    return sorted(_name(c) for c in checks if (_upper(c, "conclusion") or _upper(c, "state")) in FAILED)
+    """Checks that did not pass; a cancellation is skipped when another run of that check has a verdict.
+
+    A newer run cancels the one it replaces, and both stay in the rollup (sky-vault #81).
+    """
+    decided = {(c.get("workflowName"), _name(c)) for c in checks if _verdict(c) not in ("", "CANCELLED")}
+    return sorted(
+        _name(c)
+        for c in checks
+        if _verdict(c) in FAILED and not (_verdict(c) == "CANCELLED" and (c.get("workflowName"), _name(c)) in decided)
+    )
 
 
 def read_pull(number: str, sha: str, timeout: float) -> tuple[dict | None, str]:
