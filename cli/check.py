@@ -14,6 +14,7 @@ import sys
 
 import click
 
+from scripts import installs
 from scripts.gates import DOCS_GATES, PRE_PUSH_GATES, Gate
 from scripts.git.green_stamp import record, say_if_moved, snapshot
 from scripts.output import EXIT_NO_SUBJECT, EXIT_REFUSED
@@ -345,7 +346,7 @@ def pre_push(quick: bool) -> None:
     code = summarize(results)
     # What scripts/hooks/pre-push reads: a push to a protected branch needs this.
     if code == 0 and not quick:
-        record(start)
+        record(start, installs.drift(sys.executable))
     sys.exit(code)
 
 

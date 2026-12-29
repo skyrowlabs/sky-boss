@@ -41,7 +41,7 @@ import hashlib
 import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -355,6 +355,10 @@ AUTO_PUSH: set[str] = set()
 DEFAULT_ISSUES_PER_RUN = 3
 ISSUES_PER_RUN: dict[str, int] = {}
 
+#: When a job runs in this tree, by job key: the cadence people read, then the five cron
+#: fields. It replaces what the registry above ships. Run `dev report cron --install` after.
+SCHEDULE: dict[str, tuple[str, str]] = {}
+
 #: **Add your own jobs, and any grant, as an append, in the space between the two
 #: frozen rules at the end of this section.** An entry edited into the list above is a
 #: change beside every entry a release adds, so it conflicts; an append does not.
@@ -364,6 +368,7 @@ ISSUES_PER_RUN: dict[str, int] = {}
 #:     AGENT_TOOLS["repo-report"] = ("Bash(./dev docs *)",)
 #:     AUTO_PUSH.add("repo-report")
 #:     ISSUES_PER_RUN["agent-fix"] = 1
+#:     SCHEDULE["agent-fix"] = ("Mon 03:15", "15 3 * * 1")
 
 
 # ── Extending JOBS ───────────────────────────────────────────────────────────
@@ -402,6 +407,20 @@ JOBS = [
 # this file carries template-owned code further down, and one rule alone would
 # have certified all of it as yours.
 
+
+def _scheduled(job: Job) -> Job:
+    """`job` at the time `SCHEDULE` gives it, or as the registry has it."""
+    if job.key not in SCHEDULE:
+        return job
+    cadence, cron = SCHEDULE[job.key]
+    return replace(job, cadence=cadence, cron=cron)
+
+
+def _apply_schedule() -> None:
+    JOBS[:] = [_scheduled(job) for job in JOBS]
+
+
+_apply_schedule()
 JOBS_BY_KEY: dict[str, Job] = {job.key: job for job in JOBS}
 
 

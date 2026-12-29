@@ -10,7 +10,6 @@ and possibly a whole running stack.
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -24,7 +23,8 @@ from .helpers import PROJECT_ROOT, detail, fail, git, item, line, ok, run
 sys.path.insert(0, str(PROJECT_ROOT))
 from scripts import tree_lock  # noqa: E402
 from scripts.identity import ASSIGNMENT  # noqa: E402
-from scripts.paths import IDENTITY_KEYS, REQUIREMENTS  # noqa: E402
+from scripts.installs import host_requirements, npm_drift, python_drift  # noqa: E402
+from scripts.paths import IDENTITY_KEYS  # noqa: E402
 
 #: tests/test_cli_smoke.py runs this module's argument-less commands for real.
 SMOKE_EXECUTES = True
@@ -33,83 +33,35 @@ SMOKE_EXECUTES = True
 def _venv_inputs(root: Path) -> dict:
     """`{repo-relative path: bytes}` for everything the host venv is built from.
 
-    Anchored on `scripts.paths.REQUIREMENTS` — the file that module declares as
-    *the host toolchain this tree installs* — and then follows `-r` includes, so
-    an adopter who splits their requirements is covered without a registry and
-    without this function being edited.
-
-    **It is deliberately not a glob**, and jam.sense is why. `git ls-files
-    "*requirements*.txt"` was the first version: correct in a scaffold, where the
-    tree has one Python environment, and wrong in a multi-service repository,
-    where six of their ten tracked requirements files describe *container images*
-    and resolve nowhere near the host venv. Digesting those means a dependency
-    bump to a service — most weeks — declines the link forever, for a reason with
-    nothing to do with the environment being borrowed. A scaffold cannot exhibit
-    that shape, so nothing here could have found it.
-
-    **The limit, and it is the opposite error to the one above.** The setup
-    block installs the requirements file and, once `pyproject.toml` declares
-    `[project]`, the project itself (`scripts/install_project.py`), so that file
-    is an input too. A set that is too narrow **links** where it should decline,
-    which is the quiet direction: too wide declines loudly and gets fixed; too
-    narrow borrows the wrong environment and says nothing. Extend this when the
-    setup block grows another kind of install.
+    The requirements files `scripts/installs.py` names, plus `pyproject.toml` when it
+    declares a project. Paths as well as contents, so a file only one side has counts.
     """
-    seen: dict = {}
-    pending = [root / REQUIREMENTS.relative_to(PROJECT_ROOT)]
-    while pending:
-        path = pending.pop()
-        try:
-            key = path.resolve().relative_to(root.resolve()).as_posix()
-        except ValueError:
-            continue  # a `-r` reaching outside the tree is not this tree's input
-        if key in seen or not path.is_file():
-            continue
-        seen[key] = path.read_bytes()
-        for entry in seen[key].decode("utf-8", "replace").splitlines():
-            stripped = entry.strip()
-            if stripped.startswith("-r "):
-                pending.append(path.parent / stripped[3:].strip())
+    seen = host_requirements(root)
     pyproject = root / "pyproject.toml"
     if pyproject.is_file() and "[project]" in pyproject.read_text(encoding="utf-8").splitlines():
         seen["pyproject.toml"] = pyproject.read_bytes()
     return seen
 
 
-def _requirements_agree(target: Path) -> bool:
-    """Does `target` install the same host toolchain as the primary?
+def _link_venv(target: Path) -> None:
+    """Borrow the primary's `.venv` when both trees ask for the same packages and it holds them.
 
-    Compared by content rather than by mtime or by branch name: the question is
-    whether the primary's installed packages are the right ones for this
-    checkout, and only the requirements text answers it.
-
-    A file present on one side and absent on the other counts as a difference,
-    which is the safe direction — a new requirements file is exactly the change
-    that makes a borrowed environment wrong.
+    A missing one makes pyright print where it looked, on the line above its errors; a
+    borrowed one for the wrong versions prints nothing, so declining by name is the safe answer.
     """
-    return _venv_inputs(PROJECT_ROOT) == _venv_inputs(target)
-
-
-#: Named, not a parenthesised tuple in the `except`: black writes that one differently at a 3.14 target.
-_UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError)
-
-
-def _installed_as_locked(modules: Path, lock: Path) -> bool:
-    """Does `modules` hold what `lock` names? npm's own record of the install says.
-
-    `node_modules/.package-lock.json` is that record. It never lists the root, and
-    it omits optional packages npm skipped on this platform, so only those may be
-    missing; every entry it does hold must equal the lockfile's.
-    """
-    try:
-        locked = json.loads(lock.read_text(encoding="utf-8"))["packages"]
-        installed = json.loads((modules / ".package-lock.json").read_text(encoding="utf-8"))["packages"]
-        wanted = {path: entry for path, entry in locked.items() if path}
-        if any(path not in wanted or wanted[path] != entry for path, entry in installed.items()):
-            return False
-        return all(path in installed or entry.get("optional") for path, entry in wanted.items())
-    except _UNREADABLE:
-        return False
+    venv = PROJECT_ROOT / ".venv"
+    if not venv.is_dir() or (target / ".venv").exists():
+        return
+    behind = python_drift(venv / "bin" / "python", PROJECT_ROOT)
+    if _venv_inputs(PROJECT_ROOT) != _venv_inputs(target):
+        item("did NOT link .venv — this branch's requirements differ from the primary's")
+    elif behind:
+        item(f"did NOT link .venv — the primary's does not match its own requirements: {', '.join(behind[:5])}")
+    else:
+        (target / ".venv").symlink_to(venv.resolve())
+        item("linked .venv (the primary's)")
+        return
+    detail("  python3.12 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt")
 
 
 def _link_node_modules(target: Path) -> None:
@@ -126,7 +78,7 @@ def _link_node_modules(target: Path) -> None:
     if primary != branch:
         item("did NOT link node_modules — this branch's package-lock.json differs from the primary's")
         detail("  npm ci")
-    elif primary is not None and not _installed_as_locked(modules, locks[0]):
+    elif primary is not None and npm_drift(modules, locks[0]):
         item("did NOT link node_modules — the primary's does not hold what package-lock.json names")
         detail("  npm ci")
     else:
@@ -211,41 +163,10 @@ def new(path: str, branch: str, base: str) -> None:
         if held_back:
             item(f"commented out {', '.join(held_back)} in it — set this tree's own value")
 
-    # The .venv is the same class of untracked-but-required, and its absence is
-    # louder than a skip: `pyrightconfig.json` pins the interpreter with
-    # `venvPath: "."`, which pyright resolves **relative to the config file** —
-    # so in a worktree it points at a directory that does not exist, pyright
-    # prints one line about it and falls back to whatever python is on PATH.
-    # Measured on a scaffold of this template: 0 errors in the primary and 27 in
-    # a fresh worktree, same commit, same pyright, every one of them `click`
-    # resolving to Unknown. It reads as a broken branch rather than a missing
-    # directory. Reported by jam.sense, who found it in four checkouts of five.
-    #
-    # Linked rather than built, and guarded rather than warned about. The first
-    # version of this said "rebuild it here if this branch changes requirements",
-    # which puts the one case that is silently wrong on the user to notice — and
-    # the branch most likely to change requirements is the branch somebody cut a
-    # worktree for. jam.sense already did this for `node_modules`, digesting
-    # `package-lock.json` on both sides; this is that step for Python, and the
-    # asymmetry is the finding: they had the pattern and had never applied it to
-    # Python, and this template had the command that creates the exposure and not
-    # the pattern.
-    #
-    # Declining by name beats linking quietly, and the asymmetry is what makes it
-    # safe: a missing .venv makes pyright print `venv .venv subdirectory not
-    # found in venv path <this tree>` on the line above its errors, which is the
-    # thread back to this decision. A silently borrowed environment for the wrong
-    # requirements prints nothing at all, and under `reportMissingImports: none`
-    # a package it should have had simply stops constraining anything.
-    venv = PROJECT_ROOT / ".venv"
-    if venv.is_dir() and not (target / ".venv").exists():
-        if _requirements_agree(target):
-            (target / ".venv").symlink_to(venv.resolve())
-            item("linked .venv (the primary's)")
-        else:
-            item("did NOT link .venv — this branch's requirements differ from the primary's")
-            detail("  python3.12 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt")
-
+    # Untracked and required too: `pyrightconfig.json` pins its interpreter relative to
+    # itself, so in a tree with no .venv pyright falls back to PATH and reports the
+    # consequences (jam.sense: 0 errors in the primary, 27 here, same commit).
+    _link_venv(target)
     _link_node_modules(target)
 
     (target / "tmp").mkdir(exist_ok=True)

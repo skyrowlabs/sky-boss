@@ -15,8 +15,9 @@ file.
 
 **An absent pointer passes, and that is a decision rather than a skip.** CI's
 checkout and a fresh `git init` have none, and a pointer that does not exist
-misleads nobody. The fix, when this fails, is one local command and changes
-nothing anybody else sees.
+misleads nobody. The fix, when this fails, is one local command, unless GitHub's
+own default branch is the wrong one: `--auto` would then read it again, so the
+account setting changes first (cor-machina).
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ def test_origin_head_is_the_base_branch():
         f"asks it — an agent harness picking a pull-request target, a script defaulting a diff base — "
         f"gets `{named}`. Refresh it from the remote:\n"
         f"    git remote set-head origin --auto\n"
+        f"If it still names `{named}`, GitHub's own default branch is the wrong half. Change that, then refresh:\n"
+        f"    gh api -X PATCH repos/<owner>/<repo> -f default_branch={BASE_BRANCH}\n"
         f"If `{named}` really is the branch work lands on now, the base branch this tree was rendered "
         f"with is the stale half, and the CI trigger names it too."
     )

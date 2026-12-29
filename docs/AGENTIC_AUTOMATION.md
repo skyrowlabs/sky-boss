@@ -47,7 +47,8 @@ Most nights a lane is empty, so the empty check runs before any agent and costs
 a `gh issue list`. An empty lane is `declined`, with a ledger row and a
 heartbeat; a lane GitHub could not answer for is `failed`, because "I could not
 look" is not "empty". An issue that already has an open draft from its drainer,
-or that has failed three times, is skipped. The attempt count is a marker comment
+or that has failed three times, is skipped; the second kind is named, here and in
+`./dev inbox`, so a parked lane never reads as empty. The attempt count is a marker comment
 on the issue itself. A run the account's usage cap stopped is `failed` but spends no
 attempt, because nobody looked at the issue.
 
@@ -58,6 +59,9 @@ worked now, whatever its place in the queue, run
 `dev report agent-fix --issue <n>`. It exits 2 when the issue is closed, lacks the
 lane's label, or already has a draft open; spent attempts do not stop it. A branch left
 by an earlier attempt is kept, and the new one is named `agent/<lane>/<issue>-2`.
+
+Each branch starts from the base branch origin holds at that moment, fetched before
+every issue. The checkout itself is not moved.
 
 `dep-migrate` drains a different queue, and it also ships switched off.
 `dependabot-auto-merge.yml` merges patches, minors and dev-tool majors itself,
@@ -208,6 +212,16 @@ A zero exit is not enough on its own. A job that names an artifact is `failed`
 when neither HEAD nor the artifact moved, and a job that commits is `failed` when
 HEAD did not move. The row's reason names any tools the agent was refused, read
 from the JSON result's `permission_denials`.
+
+**To run a shipped job at another time**, append its cadence and cron fields in the
+same file's own space, then run `./dev report cron --install`:
+
+```python
+SCHEDULE["agent-fix"] = ("Mon 03:15", "15 3 * * 1")
+```
+
+`report cron --check` finds a job's line by its command and does not compare its
+time, so it stays green over a crontab that still holds the old one.
 
 **When a job needs a tool your allow rules do not grant**, add it in
 `scripts/reporting/jobs.py` as an append in that file's own space, not in the

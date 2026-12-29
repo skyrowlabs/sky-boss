@@ -26,7 +26,17 @@ from datetime import UTC, datetime
 import click
 
 from scripts.holds import held_pulls
-from scripts.lanes import LANES, SESSION, SOURCE_CAP, drain_note, source_line
+from scripts.lanes import (
+    LANES,
+    MAX_ATTEMPTS,
+    SESSION,
+    SOURCE_CAP,
+    Lane,
+    attempts_spent,
+    drain_note,
+    drainer_of,
+    source_line,
+)
 
 from ._capture import open_captures
 from .helpers import PROJECT_ROOT, detail, emit, item, ok, step, warn
@@ -72,6 +82,7 @@ def read_lanes() -> dict[str, list[dict] | None]:
                     "title": issue["title"],
                     "source": source_of(issue.get("body", "")),
                     "age_days": age_days(issue.get("createdAt", "")),
+                    "attempts": attempts_spent(issue),
                 }
                 for issue in issues
             ]
@@ -176,6 +187,14 @@ def capped(lanes: dict[str, list[dict] | None]) -> dict[str, int]:
     return {source: n for source, n in counts.items() if n >= SOURCE_CAP}
 
 
+def _print_parked(lane: Lane, issues: list[dict]) -> None:
+    """Name the issues this lane's drainer skips for good, which its own run reports as nothing workable."""
+    parked = [f"#{issue['number']}" for issue in issues if issue["attempts"] >= MAX_ATTEMPTS]
+    if parked and drainer_of(lane) is not None:
+        detail(f"  parked after {MAX_ATTEMPTS} attempts: {', '.join(parked)}")
+        detail(f"  retry one with `./dev report {lane.drainer_job} --issue <n>`")
+
+
 def _print_waiting(waiting: list[dict]) -> None:
     open_rows = [pr for pr in waiting if not pr.get("hold")]
     held = [pr for pr in waiting if pr.get("hold")]
@@ -216,6 +235,7 @@ def inbox(as_json: bool) -> None:
         for issue in issues:
             age = "?" if issue["age_days"] is None else f"{issue['age_days']}d"
             item(f"#{issue['number']} {issue['title']}  ({issue['source']}, {age})")
+        _print_parked(lane, issues)
     _print_waiting(waiting or [])
     detail()
     for source, count in sorted(at_cap.items()):

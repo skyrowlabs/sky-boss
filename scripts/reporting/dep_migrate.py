@@ -168,6 +168,8 @@ def _migrate(pr: dict, finish, spent: dict, base_branch: str) -> int:
         env = agent_runner.agent_env(job.key)
     except ValueError as error:  # SeatError included: an identity that cannot run
         return finish("declined", str(error))
+    if agent_runner.unrunnable(argv):  # or a green suite would label the pull request as needing nothing
+        return finish("declined", agent_runner.unrunnable(argv))
     if not os.environ.get(agent_runner.AGENT_CMD_VAR):
         argv += ["--max-turns", str(MAX_TURNS)]
 

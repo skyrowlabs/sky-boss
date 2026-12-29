@@ -113,7 +113,7 @@ LANES: list[Lane] = [
         key="bug",
         label="agent-bug",
         color="d93f0b",
-        description="A defect captured mid-session; queued for a fix drainer",
+        description="A defect captured mid-session, waiting to be worked",
         sections=BUG_SECTIONS,
         title="Agent Bugs",
         drainer_job="agent-fix",
@@ -123,7 +123,7 @@ LANES: list[Lane] = [
         key="task",
         label="agent-task",
         color="0e8a16",
-        description="Small self-contained work captured mid-session; queued for a task drainer",
+        description="Small self-contained work captured mid-session, waiting to be worked",
         sections=TASK_SECTIONS,
         title="Agent Tasks",
         drainer_job="agent-task",
@@ -147,6 +147,16 @@ SOURCE_ENV = "SB_CAPTURE_SOURCE"
 #: at its cap files nothing until somebody works the queue down, and a finding it
 #: skips stays in its report. jam.sense's number (`jam-sense@a4894a3ac`).
 SOURCE_CAP = 3
+
+#: What a drainer comments on an issue for each attempt, and how many it makes before it
+#: leaves the issue to a person. The count lives on the issue, so every checkout reads one.
+ATTEMPT_MARKER = "<!-- drain:attempt -->"
+MAX_ATTEMPTS = 3
+
+
+def attempts_spent(issue: dict) -> int:
+    """How many drainer attempts an issue's `comments` record."""
+    return sum(ATTEMPT_MARKER in (comment.get("body") or "") for comment in issue.get("comments") or [])
 
 
 def source_line(source: str) -> str:
@@ -178,7 +188,7 @@ def job_registry() -> Any | None:
     Imported inside a function rather than at module scope for two reasons, and
     only the second survives a tier change: the registry is optional, and a lane
     is a fact about labels that must not acquire a dependency on the scheduler
-    to be read. `gh label create` at setup time needs this module and has no
+    to be read. `dev settings` needs this module for its labels and has no
     business importing a cron registry.
 
     **THE LIMIT, and this tree cannot see it.** A `.exists()` guard is a runtime

@@ -194,7 +194,7 @@ def test_a_tree_that_changed_during_the_run_is_not_stamped(stamping, capsys):
     (stamping / "file.txt").write_text("a gate rewrote this", encoding="utf-8")
     green_stamp.record(start)
     assert not green_stamp.stamp_path(tree).exists()
-    assert "uncommitted changes" in capsys.readouterr().err
+    assert "uncommitted changes: file.txt." in capsys.readouterr().err, "the file is named (squirrel-life)"
 
 
 def test_a_commit_during_the_run_says_two_trees_were_graded_and_stamps_neither(stamping, capsys):

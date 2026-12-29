@@ -109,7 +109,7 @@ def open_captures(lane: Lane) -> list[dict] | None:
     The one place a lane is read back, shared by the cap and by `dev inbox`.
     """
     args = ["gh", "issue", "list", "--label", lane.label, "--state", "open"]
-    args += ["--limit", "200", "--json", "number,title,body,createdAt"]
+    args += ["--limit", "200", "--json", "number,title,body,createdAt,comments"]
     try:
         result = subprocess.run(args, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
     except FileNotFoundError:

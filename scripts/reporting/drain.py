@@ -12,13 +12,14 @@ empty, and that is found by a `gh issue list`, never by an agent:
 1. The runner's rails: the tree is on the base branch, it is clean, the prompt exists.
 2. The queue: open issues under the lane's label, oldest first, minus any with
    an open pull request from this drainer and any that has failed `MAX_ATTEMPTS`
-   times. Unreadable is `failed`, because "I could not look" is not "empty".
+   times; those are named. Unreadable is `failed`, because "I could not look" is not "empty".
    Empty is `declined`, with a ledger row and a heartbeat, and no agent.
 3. A dry run (`dev report <key> --dry-run`) stops here: it names the issues it
    would take and records nothing.
 4. For each issue, up to `ISSUES_PER_RUN`, the agent works on `agent/<lane>/<issue>`
-   and commits there. This module pushes that branch and opens the draft PR, so
-   the agent never needs to push. Each issue is its own ledger row.
+   and commits there, starting from the base branch origin holds. This module
+   pushes that branch and opens the draft PR, so the agent never needs to push.
+   Each issue is its own ledger row.
    A clean exit with no commit is `declined`, carrying the agent's reply; a
    non-zero exit is `failed`. A usage cap is `failed` too, but spends no attempt:
    the cap is the account's, and nobody looked at the issue.
@@ -40,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.lanes import LANES_BY_KEY, source_line  # noqa: E402
+from scripts.lanes import ATTEMPT_MARKER, LANES_BY_KEY, MAX_ATTEMPTS, attempts_spent, source_line  # noqa: E402
 from scripts.output import EXIT_REFUSED, fail, line, skip, step  # noqa: E402
 from scripts.paths import PROJECT_ROOT  # noqa: E402
 from scripts.reporting import agent_runner, run_ledger, shellout  # noqa: E402
@@ -51,10 +52,6 @@ from scripts.reporting.jobs import (  # noqa: E402
     JOBS_BY_KEY,
 )
 
-#: Attempts before an issue is left to a person. Counted from the marker this
-#: module comments on every attempt, so the count lives on the issue itself.
-MAX_ATTEMPTS = 3
-ATTEMPT_MARKER = "<!-- drain:attempt -->"
 BRANCH_PREFIX = "agent"
 
 #: Another issue starts only when a whole `AGENT_TIMEOUT_S` still fits in this, so a
@@ -120,8 +117,7 @@ def _has_draft(drain: Drain, number: int, heads: set[str]) -> bool:
 
 
 def _issue(raw: dict) -> Issue:
-    attempts = sum(ATTEMPT_MARKER in (c.get("body") or "") for c in raw.get("comments") or [])
-    return Issue(raw["number"], raw.get("title", ""), raw.get("body") or "", attempts)
+    return Issue(raw["number"], raw.get("title", ""), raw.get("body") or "", attempts_spent(raw))
 
 
 def named(drain: Drain, number: int) -> Issue | str:
@@ -148,7 +144,10 @@ def named(drain: Drain, number: int) -> Issue | str:
 
 
 def queue(drain: Drain) -> list[Issue] | None:
-    """The lane's workable issues, oldest first, or None when GitHub could not be read."""
+    """The lane's issues with no open draft, oldest first, or None when GitHub could not be read.
+
+    Issues whose attempts are spent are in it: `run` works none of them, and names them.
+    """
     label = LANES_BY_KEY[drain.lane_key].label
     listed = _gh(
         "issue",
@@ -166,8 +165,7 @@ def queue(drain: Drain) -> list[Issue] | None:
     if listed.returncode != 0 or heads is None:
         return None
     raws = sorted(json.loads(listed.stdout or "[]"), key=lambda i: i.get("createdAt", ""))
-    issues = [_issue(raw) for raw in raws if not _has_draft(drain, raw["number"], heads)]
-    return [each for each in issues if each.attempts < MAX_ATTEMPTS]
+    return [_issue(raw) for raw in raws if not _has_draft(drain, raw["number"], heads)]
 
 
 def prompt_for(drain: Drain, issue: Issue, branch: str) -> str | None:
@@ -231,12 +229,22 @@ def _off_base(branch: str, base_branch: str) -> str:
     return "" if agent_runner.tree_is_clean() else "the tree has uncommitted changes that belong to somebody"
 
 
+def _parked(job_key: str, issues: list[Issue]) -> str:
+    """The clause naming issues whose attempts are spent, or empty: a parked lane must not read as an empty one."""
+    if not issues:
+        return ""
+    numbers = ", ".join(f"#{each.number}" for each in issues)
+    retry = f"`./dev report {job_key} --issue <n>`"
+    return f"; parked after {MAX_ATTEMPTS} attempts: {numbers} ({retry} retries one)"
+
+
 def run(drain: Drain, *, issue: int | None = None, base_branch: str = "develop") -> int:
     """Work the lane's oldest issues, or only `issue`, which is refused with exit 2 when it cannot be worked."""
     job = JOBS_BY_KEY[drain.job_key]
     branch = agent_runner.current_branch() or ""
     finish, spent = _finisher(job, branch)
     lane = LANES_BY_KEY[drain.lane_key].label
+    parked = ""
 
     held = _off_base(branch, base_branch)
     if issue is not None:
@@ -249,13 +257,18 @@ def run(drain: Drain, *, issue: int | None = None, base_branch: str = "develop")
         if held:
             return finish("declined", held)
         issues = queue(drain)
-    if issues is None:
-        return finish("failed", "GitHub could not be read, so the lane's state is unknown")
+        if issues is None:
+            return finish("failed", "GitHub could not be read, so the lane's state is unknown")
+        parked = _parked(job.key, [each for each in issues if each.attempts >= MAX_ATTEMPTS])
+        issues = [each for each in issues if each.attempts < MAX_ATTEMPTS]
     if not issues:
-        return finish("declined", f"the {lane} lane has nothing workable")
+        return finish("declined", f"the {lane} lane has nothing workable{parked}")
     issues = issues[: ISSUES_PER_RUN.get(job.key, DEFAULT_ISSUES_PER_RUN)]
     if agent_runner.dry_run():
-        return finish("declined", "would work " + "; ".join(f"#{each.number}: {each.title}" for each in issues))
+        would = "; ".join(f"#{each.number}: {each.title}" for each in issues)
+        return finish("declined", f"would work {would}{parked}")
+    if parked:
+        skip(f"{job.key}{parked}")
 
     begun = time.monotonic()
     for at, each in enumerate(issues):
@@ -288,9 +301,17 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
         env = agent_runner.agent_env(job.key)
     except ValueError as error:  # SeatError included: an identity that cannot run
         return finish("declined", str(error))
+    if agent_runner.unrunnable(argv):
+        return finish("declined", agent_runner.unrunnable(argv))
 
-    head_before = _git("rev-parse", "HEAD").stdout.strip()
-    if _git("switch", "-c", work_branch).returncode != 0:
+    # Fetched for every issue, and never merged into the checkout: a draft starts from what
+    # origin holds now, and carries no commit this checkout has not pushed.
+    start = f"refs/remotes/origin/{base_branch}"
+    fetched = _git("fetch", "origin", f"+refs/heads/{base_branch}:{start}")
+    if fetched.returncode != 0:
+        return finish("failed", f"could not fetch {base_branch} from origin: {fetched.stderr.strip()[-300:]}")
+    head_before = _git("rev-parse", start).stdout.strip()
+    if _git("switch", "--no-track", "-c", work_branch, start).returncode != 0:
         return finish("failed", f"could not create {work_branch}")
     step(f"{job.key}: #{issue.number} on {work_branch}")
     ran = shellout.run(
@@ -326,7 +347,8 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
             return finish("declined", f"#{issue.number}: the agent stopped without a commit: {reply[:300]}", ran=True)
         if capped:
             return finish("failed", f"#{issue.number}: stopped by the usage cap; no attempt spent", ran=True)
-        return finish("failed", f"#{issue.number}: the agent {ran.stderr.strip()[-300:] or 'exited non-zero'}")
+        said = ran.stderr.strip()[-300:] or "exited non-zero"
+        return finish("failed", f"#{issue.number}: the agent {said}", ran=True)
 
     pushed = _git("push", "-u", "origin", work_branch)
     opened = (

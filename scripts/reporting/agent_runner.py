@@ -28,8 +28,10 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 # Bootstrap only: put the package on sys.path so `scripts.paths` — which
@@ -206,6 +208,12 @@ def agent_argv(prompt: str) -> list[str]:
     return [token.replace(PROMPT_TOKEN, prompt) for token in tokens]
 
 
+def unrunnable(argv: list[str]) -> str:
+    """Why this host cannot start the agent, or empty when it can. Asked before anything is branched or commented."""
+    found = shutil.which(argv[0])
+    return "" if found else f"`{argv[0]}` is not on PATH (cron does not give you your login PATH)"
+
+
 def build_prompt(instructions: str, policy: str, collected: dict) -> str:
     """The job's prompt file, its fix policy, and the collected data; raises when the data is over `COLLECTED_MAX`."""
     body = json.dumps(collected, indent=2, default=str)
@@ -286,8 +294,13 @@ def tree_is_clean() -> bool:
     ).stdout.strip()
 
 
-def run_triage(job_key: str, collected: dict, *, base_branch: str = "develop") -> int:
-    """Run one job's agent stage over already-collected data."""
+def run_triage(job_key: str, collect: Callable[[], dict] | dict, *, base_branch: str = "develop") -> int:
+    """Run one job's agent stage over what `collect` returns.
+
+    Pass the function, not its result: it is called after the rails, and after an
+    `AUTO_PUSH` job's fast-forward, so the agent reads data about the commit it starts
+    on (node-zero, sky.boss). A dict is what an older job collected before either.
+    """
     job = JOBS_BY_KEY[job_key]
     started = run_ledger.now()
     branch = current_branch() or ""
@@ -329,6 +342,10 @@ def run_triage(job_key: str, collected: dict, *, base_branch: str = "develop") -
             f"no prompt at {prompt_file.relative_to(PROJECT_ROOT)} — the fix policy is resolved from its name"
         )
 
+    if job.key in AUTO_PUSH and not dry_run():
+        _follow_up(job, branch)
+        _catch_up(branch)
+    collected = collect() if callable(collect) else collect
     policy = job.fix_policy
     try:
         prompt = build_prompt(prompt_file.read_text(encoding="utf-8"), policy, collected)
@@ -339,9 +356,6 @@ def run_triage(job_key: str, collected: dict, *, base_branch: str = "develop") -
         skip(f"{job.key} (dry run, nothing recorded): would run {argv[0]} over {len(prompt)} characters of prompt")
         return 0
 
-    if job.key in AUTO_PUSH:
-        _follow_up(job, branch)
-        _catch_up(branch)
     head_before = _head()
     artifact_before = _artifact_hash(job)
     step(f"{job.key}: running {argv[0]} (policy: {policy})")

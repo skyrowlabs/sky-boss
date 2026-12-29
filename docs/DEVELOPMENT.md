@@ -70,7 +70,10 @@ deletes are not judged.
 - **The stamp is per tree.** Rewording a commit keeps it. A merge or a pull that
   produces a new tree needs a fresh run, so every direct push pays for a full
   `check pre-push`.
-- **`--quick` never stamps,** and a run with uncommitted changes says it did not.
+- **`--quick` never stamps,** and a run with uncommitted changes names them and does not.
+- **Packages off their pins are not stamped.** After pulling a merged dependency bump,
+  this checkout still runs the old versions until you reinstall, so a green run names the
+  packages and the command. `scripts/installs.py` says which files it compares.
 - **`git push --no-verify` skips the hook.** Nothing records that it did.
 - **An unattended job pushing to a protected branch is refused** until it runs the gates
   first.

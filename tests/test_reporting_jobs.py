@@ -277,10 +277,10 @@ def test_agent_argv_honours_the_override(monkeypatch):
 
 def test_every_tool_grant_names_a_job():
     """An exemption is checked against what it exempts: a grant for a removed job is stale."""
-    from scripts.reporting.jobs import AGENT_TOOLS, AUTO_PUSH, ISSUES_PER_RUN
+    from scripts.reporting.jobs import AGENT_TOOLS, AUTO_PUSH, ISSUES_PER_RUN, SCHEDULE
 
-    stale = sorted((set(AGENT_TOOLS) | AUTO_PUSH | set(ISSUES_PER_RUN)) - set(JOBS_BY_KEY))
-    assert not stale, f"AGENT_TOOLS, AUTO_PUSH or ISSUES_PER_RUN name jobs that do not exist: {stale}"
+    stale = sorted((set(AGENT_TOOLS) | AUTO_PUSH | set(ISSUES_PER_RUN) | set(SCHEDULE)) - set(JOBS_BY_KEY))
+    assert not stale, f"AGENT_TOOLS, AUTO_PUSH, ISSUES_PER_RUN or SCHEDULE name jobs that do not exist: {stale}"
 
 
 def test_a_grant_reaches_the_default_command_and_not_an_override(monkeypatch):
@@ -470,3 +470,22 @@ def test_only_a_lane_drainer_takes_an_issue_and_it_reaches_the_job(monkeypatch):
         assert CliRunner().invoke(report.report, [key, "--issue", "7"]).exit_code == 0
         assert CliRunner().invoke(report.report, [key]).exit_code == 0
         assert given == [7, None]
+
+
+def test_a_schedule_append_moves_the_job_and_nothing_else():
+    """Executed from the file with the append in its own space, where an adopter puts it."""
+    source = (SCRIPTS_DIR / "reporting" / "jobs.py").read_text(encoding="utf-8")
+    space = "# ── Skeletor's again below this line"
+    assert source.count(space) == 1
+    key = scanned([job.key for job in JOBS if job.agent], "agent jobs", least=2)[1]
+    line = f'SCHEDULE["{key}"] = ("Mon 01:07", "7 1 * * 1")\n'
+    names: dict = {"__name__": "jobs_with_an_append", "__file__": str(SCRIPTS_DIR / "reporting" / "jobs.py")}
+    module = sys.modules[names["__name__"]] = type(sys)(names["__name__"])
+    module.__dict__.update(names)
+    try:
+        exec(compile(source.replace(space, line + space), "jobs.py", "exec"), module.__dict__)
+    finally:
+        del sys.modules[names["__name__"]]
+    moved = module.JOBS_BY_KEY[key]
+    assert (moved.cadence, moved.cron) == ("Mon 01:07", "7 1 * * 1") and moved.cron_line().startswith("7 1 * * 1 ")
+    assert [vars(j) for j in module.JOBS if j.key != key] == [vars(j) for j in JOBS if j.key != key]
