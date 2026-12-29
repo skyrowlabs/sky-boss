@@ -536,11 +536,11 @@ def coverage_runners_enabled() -> Fact:
 
 
 def labels_exist() -> Fact:
-    """Every label dependabot.yml or a workflow applies exists; Dependabot drops one that does not."""
-    name = "labels Dependabot and the workflows apply exist"
+    """Every label dependabot.yml, a workflow or a capture lane applies exists; Dependabot drops one that does not."""
+    name = "labels Dependabot, the workflows and the lanes apply exist"
     wanted = repo_settings.labels_wanted(GITHUB_DIR)
     if not wanted:
-        return Fact(name, NOT_APPLICABLE, "neither .github/dependabot.yml nor a workflow applies a label")
+        return Fact(name, NOT_APPLICABLE, "nothing in this tree applies a label")
     try:
         present = {label["name"] for label in gh_api("repos/{owner}/{repo}/labels?per_page=100")}
     except Unreadable as error:

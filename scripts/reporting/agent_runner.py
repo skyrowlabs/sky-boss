@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -159,6 +160,23 @@ def said(stdout: str) -> str:
     except ValueError:
         return stdout
     return result["result"] if isinstance(result, dict) and isinstance(result.get("result"), str) else stdout
+
+
+#: Claude's own usage-cap notice, anchored to a whole line so an agent quoting it
+#: mid-sentence does not match.
+_USAGE_CAP_LINE = re.compile(
+    r"^\s*you['\u2019]ve hit your (?:[\w-]+ ){0,4}limit\s*\u00b7\s*(?:resets\b|/usage-credits\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def hit_usage_cap(returncode: int, stdout: str, stderr: str) -> bool:
+    """Did the account's usage cap stop this run, rather than the work it was given?
+
+    Only a non-zero exit counts. An adapter that words its cap differently reads as
+    an ordinary failure.
+    """
+    return returncode != 0 and any(_USAGE_CAP_LINE.search(text or "") for text in (said(stdout or ""), stderr))
 
 
 def agent_argv(prompt: str) -> list[str]:

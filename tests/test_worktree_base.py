@@ -1,4 +1,4 @@
-"""`worktree new --base` cuts from origin, and from the local branch only when origin says it has none."""
+"""`worktree new` cuts from origin unless origin says it has no such branch, and copies an `.env` without its pins."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ pytestmark = pytest.mark.unit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.identity import tree_values  # noqa: E402
 from tests.shell import module  # noqa: E402
 
 worktree = module("worktree")
@@ -50,3 +51,29 @@ def test_a_branch_nowhere_stays_origins_to_fail(clone):
 def test_an_unreachable_origin_never_falls_back(clone):
     git(clone, "remote", "set-url", "origin", str(clone.parent / "gone.git"))
     assert worktree.start_point("local-only") == "origin/local-only"
+
+
+@pytest.fixture
+def pinned(tmp_path, monkeypatch):
+    """A primary `.env` holding two identity pins, and the path a new worktree's copy goes to."""
+    source = tmp_path / "primary.env"
+    source.write_bytes(b"# head\nexport STACK_NAME=main\r\nSTACK_NAME_OLD=x\nPORT = 80\nTOKEN=a=b")
+    source.chmod(0o600)
+    monkeypatch.setattr(worktree, "IDENTITY_KEYS", ("STACK_NAME", "PORT", "ABSENT"))
+    return source, tmp_path / "copy.env"
+
+
+def test_a_copied_env_holds_no_identity_key_of_the_primarys(pinned):
+    source, target = pinned
+    assert worktree._copy_env(source, target) == ["STACK_NAME", "PORT"]
+    assert tree_values(source).keys() >= {"STACK_NAME", "PORT"}, "the fixture pins nothing, so this proves nothing"
+    assert tree_values(target) == {"STACK_NAME_OLD": "x", "TOKEN": "a=b"}
+    assert b"# export STACK_NAME=main\r\n" in target.read_bytes()
+    assert target.stat().st_mode & 0o777 == 0o600, "an .env holds secrets, so the copy keeps its mode"
+
+
+def test_a_tree_with_no_identity_keys_copies_its_env_unchanged(pinned, monkeypatch):
+    source, target = pinned
+    monkeypatch.setattr(worktree, "IDENTITY_KEYS", ())
+    assert worktree._copy_env(source, target) == []
+    assert target.read_bytes() == source.read_bytes()

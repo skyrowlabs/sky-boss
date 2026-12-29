@@ -30,7 +30,7 @@ def report() -> None:
     """Scheduled self-maintenance jobs."""
 
 
-def _run_module(job_key: str) -> None:
+def _run_module(job_key: str, issue: int | None = None) -> None:
     from scripts.reporting.jobs import JOBS_BY_KEY, in_first_week
 
     job = JOBS_BY_KEY[job_key]
@@ -43,7 +43,7 @@ def _run_module(job_key: str) -> None:
         sys.exit(0)
 
     module = importlib.import_module(f"scripts.reporting.{job.module}")
-    sys.exit(module.main())
+    sys.exit(module.main() if issue is None else module.main(issue=issue))
 
 
 def _register() -> None:
@@ -53,20 +53,25 @@ def _register() -> None:
     second registry, and the drift between two registries is exactly what this
     module exists to make impossible.
     """
+    from scripts.lanes import LANES
     from scripts.reporting.jobs import JOBS
 
+    drainers = {lane.drainer_job: lane.label for lane in LANES}
     for job in JOBS:
 
         def make(key: str, cadence: str, writes: str):
             @click.command(name=key, help=f"{cadence} — writes {writes}")
             @click.option("--dry-run", is_flag=True, help="run the deterministic stage only; record nothing")
-            def command(dry_run: bool) -> None:
+            def command(dry_run: bool, issue: int | None = None) -> None:
                 if dry_run:
                     from scripts.reporting.agent_runner import DRY_RUN_ENV
 
                     os.environ[DRY_RUN_ENV] = "1"
-                _run_module(key)
+                _run_module(key, issue)
 
+            if key in drainers:
+                asked = f"work only this issue, which must be open and labelled {drainers[key]}"
+                command = click.option("--issue", type=int, metavar="N", help=asked)(command)
             return command
 
         report.add_command(make(job.key, job.cadence, job.writes))

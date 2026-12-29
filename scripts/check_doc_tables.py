@@ -84,7 +84,7 @@ _DOC_PATH = re.compile(r"docs/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.md")
 #: sit: a reviewer checks the code against the comment, so the comment launders
 #: it. Reported by proto.pilot, who measured it rather than reading it.
 #:
-#: The consequence is permissive, not loud. `stranded()` under-reports, so the
+#: The consequence is permissive, not loud. `unrouted()` under-reports, so the
 #: gate stays green over a folder nothing actually points at — which is the
 #: failure this check exists to remove, one door along.
 _DOC_DIR = re.compile(r"docs/(?:[A-Za-z0-9_.-]+/)+(?![A-Za-z0-9_.-])")

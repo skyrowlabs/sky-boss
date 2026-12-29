@@ -125,3 +125,14 @@ def test_it_refuses_the_base_branch_and_a_dirty_tree_before_pushing(land, branch
 def test_a_red_pre_push_pushes_nothing(land):
     fake = GitHub([{}])
     assert land(fake, pre_push_code=1).exit_code == 1 and not fake.ran("git", "push")
+
+
+def test_a_run_cancelled_by_a_newer_run_of_the_same_check_is_not_a_failure():
+    old, new = {**check("unit", "CANCELLED"), "detailsUrl": "https://x/1"}, check("unit")
+    assert pr.failed([old, new]) == []
+    assert pr.failed([old, {**check("unit", "FAILURE"), "detailsUrl": "https://x/2"}]) == ["unit"]
+
+
+def test_a_cancellation_with_no_other_verdict_is_still_red():
+    assert pr.failed([check("unit", "CANCELLED"), check("lint")]) == ["unit"]
+    assert pr.failed([check("unit", "CANCELLED"), {**check("unit"), "workflowName": "other"}]) == ["unit"]

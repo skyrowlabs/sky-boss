@@ -37,8 +37,8 @@ Never hand-copy a schedule from prose into a crontab, and remember that
 ## The lane drainers, and standing down for free
 
 `agent-task` and `agent-fix` work the capture lanes `dev task` and `dev bug`
-file into: one issue per run, oldest first, on a branch named
-`agent/<lane>/<issue>`, opened as a **draft** pull request for a person to
+file into: up to three issues per run, oldest first, each on its own branch named
+`agent/<lane>/<issue>` and opened as its own **draft** pull request for a person to
 review. Both live in `scripts/reporting/drain.py`, and they ship switched off in
 `scripts/reporting_schedule_allowlist.yaml`. Turning one on means deciding who
 reviews its pull requests.
@@ -48,7 +48,16 @@ a `gh issue list`. An empty lane is `declined`, with a ledger row and a
 heartbeat; a lane GitHub could not answer for is `failed`, because "I could not
 look" is not "empty". An issue that already has an open draft from its drainer,
 or that has failed three times, is skipped. The attempt count is a marker comment
-on the issue itself.
+on the issue itself. A run the account's usage cap stopped is `failed` but spends no
+attempt, because nobody looked at the issue.
+
+A run stops at the first issue that fails, and does not start another when a whole
+agent run might not fit in `RUN_BUDGET_S`. To change how many it works, append
+`ISSUES_PER_RUN["agent-fix"] = 1` to `scripts/reporting/jobs.py`. To have one issue
+worked now, whatever its place in the queue, run
+`dev report agent-fix --issue <n>`. It exits 2 when the issue is closed, lacks the
+lane's label, or already has a draft open; spent attempts do not stop it. A branch left
+by an earlier attempt is kept, and the new one is named `agent/<lane>/<issue>-2`.
 
 `dep-migrate` drains a different queue, and it also ships switched off.
 `dependabot-auto-merge.yml` merges patches, minors and dev-tool majors itself,

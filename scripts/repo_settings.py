@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from scripts.lanes import LANES_BY_LABEL, labels
 from scripts.yaml_text import read_uncommented
 
 #: Written only when GitHub's description is empty: it is the scaffold's tagline,
@@ -98,13 +99,20 @@ def workflow_labels(workflows: Path) -> list[str]:
 
 
 def labels_wanted(github: Path) -> list[str]:
-    """Every label something here applies: Dependabot's, then the workflows'.
+    """Every label something here applies: Dependabot's, the workflows', then the capture lanes'.
 
-    Both kinds must exist: Dependabot drops a missing label, and a doctor fact
-    reading only dependabot.yml stayed green for one the merge workflow adds (sky.vault).
+    All three must exist: Dependabot drops a missing label, a doctor fact reading only
+    dependabot.yml stayed green for one the merge workflow adds, and a person labelling
+    by hand has no lane to pick before the first capture creates it (sky.vault, twice).
     """
-    found = dependabot_labels(github / "dependabot.yml")
-    return found + [label for label in workflow_labels(github / "workflows") if label not in found]
+    found = dependabot_labels(github / "dependabot.yml") + workflow_labels(github / "workflows") + labels()
+    return list(dict.fromkeys(found))
+
+
+def label_body(name: str) -> dict:
+    """What GitHub is sent to create `name`: a lane's colour and description come from its registry."""
+    lane = LANES_BY_LABEL.get(name)
+    return {"name": name} if lane is None else {"name": name, "color": lane.color, "description": lane.description}
 
 
 @dataclass(frozen=True)

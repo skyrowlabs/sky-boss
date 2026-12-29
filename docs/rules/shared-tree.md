@@ -17,6 +17,9 @@ If you need a different branch, get a different tree:
 dev worktree new <branch>     # its own checkout, its own .env, its own stack
 ```
 
+Its `.env` is the primary's with every key in `IDENTITY_KEYS` commented out, so
+set the new tree's own values before you start its stack.
+
 ## The Three Cases
 
 | You want to                                | Do                                                  |

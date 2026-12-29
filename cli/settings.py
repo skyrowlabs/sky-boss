@@ -14,7 +14,7 @@ import subprocess
 import click
 
 from scripts.paths import GITHUB_DIR
-from scripts.repo_settings import DESCRIPTION, compare, labels_wanted, onoff, patch_body
+from scripts.repo_settings import DESCRIPTION, compare, label_body, labels_wanted, onoff, patch_body
 
 from .doctor import Unreadable, gh_api
 from .helpers import PROJECT_ROOT, detail, fail, ok, warn
@@ -102,7 +102,7 @@ def settings(write: bool) -> None:
         if updates_off:
             gh_write("PUT", "repos/{owner}/{repo}/automated-security-fixes")
         for label in missing:
-            gh_write("POST", "repos/{owner}/{repo}/labels", {"name": label})
+            gh_write("POST", "repos/{owner}/{repo}/labels", label_body(label))
     except Unreadable as error:
         fail(f"GitHub refused the change: {error}")
         raise SystemExit(1) from None
