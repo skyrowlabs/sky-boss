@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -97,14 +98,19 @@ class Seat:
 #: Every identity a job may run as. `personal` is whoever is logged into `claude`
 #: and `gh` here. An automation seat is a row naming the variables its tokens
 #: live in, e.g. `Seat("team", "the automation seat", "TEAM_CLAUDE_TOKEN", "TEAM_GH_TOKEN")`,
-#: each declared in .env.example and marked `# secret`.
-SEATS = (Seat("personal", "whoever is logged into `claude` and `gh` on this host"),)
+#: each declared in .env.example and marked `# secret`. Add one as an append, in the
+#: space at the end of this file's JOBS section.
+SEATS: tuple[Seat, ...] = (Seat("personal", "whoever is logged into `claude` and `gh` on this host"),)
 
 #: Which seat a run uses. The cron block sets it to CRON_SEAT; unset is DEFAULT_SEAT.
 SEAT_ENV = "SB_SEAT"
 DEFAULT_SEAT = "personal"
 #: The seat scheduled jobs run as, written into the generated cron block.
 CRON_SEAT = "personal"
+#: A command every cron line runs its job through, printed as written: where a seat's
+#: tokens come from, since cron has no login session and the block must never hold one.
+#: It takes the job as its trailing arguments, and passes its output and exit code on.
+CRON_WRAPPER = ""
 
 
 class SeatError(ValueError):
@@ -124,7 +130,8 @@ def seat_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     """The variables that make a child process run as the resolved seat; raises SeatError.
 
     A seat naming a credential that is unset refuses: falling through to the
-    ambient login would bill somebody else and still report ok.
+    ambient login would bill somebody else and still report ok. A caller records
+    that as `failed`, never `declined`, so a lost token turns the monitor red.
     """
     source = os.environ if env is None else env
     seat = resolve_seat(source)
@@ -133,7 +140,7 @@ def seat_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
         if var is None:
             continue
         if not source.get(var):
-            raise SeatError(f"seat {seat.name!r} needs {var}, and it is unset")
+            raise SeatError(f"seat {seat.name!r} needs {var}, and it is unset (under cron, CRON_WRAPPER supplies it)")
         out[child] = source[var]
     return out
 
@@ -252,19 +259,30 @@ class Job:
         then the class it was catching comes back.
 
         The directory and the wrapper name are what make a line ours, and they
-        are the two things a user has no reason to edit. `command()` builds on
-        this rather than repeating it — the failure above was one question
-        asked in two places, and a second copy here would be the same bug.
+        are the two things a user has no reason to edit. Look for it in
+        `unwrapped(live)`: a wrapper sits between the two, and changing it does
+        not make a line somebody else's.
         """
         return f"cd {CRON_CWD} && ./dev report {self.key}"
 
     def command(self) -> str:
         offset = schedule_offset()
         delay = f"sleep {offset * 60} && " if offset else ""
-        return f"{delay}{self.needle()} >> {CRON_LOG} 2>&1"
+        return f"{delay}{self.wrapped()} >> {CRON_LOG} 2>&1"
+
+    def wrapped(self) -> str:
+        """`needle()` with this tree's CRON_WRAPPER in it, as an installed line must read."""
+        if not CRON_WRAPPER:
+            return self.needle()
+        return self.needle().replace(" && ./", f" && {CRON_WRAPPER} ./", 1)
 
     def cron_line(self) -> str:
         return f"{self.cron} {self.command()}"
+
+
+def unwrapped(crontab: str) -> str:
+    """`crontab` with whatever wraps this CLI's jobs removed, so a line is found under any wrapper."""
+    return re.sub(r"(\bcd \S+ && )[^\n]*?(?<!\S)(\./dev report )", r"\1\2", crontab)
 
 
 #: Monthly jobs take a weekly lane plus `first_week_only`, rather than a
@@ -369,6 +387,9 @@ SCHEDULE: dict[str, tuple[str, str]] = {}
 #:     AUTO_PUSH.add("repo-report")
 #:     ISSUES_PER_RUN["agent-fix"] = 1
 #:     SCHEDULE["agent-fix"] = ("Mon 03:15", "15 3 * * 1")
+#:     SEATS += (Seat("team", "the automation seat", "TEAM_CLAUDE_TOKEN"),)
+#:     CRON_SEAT = "team"
+#:     CRON_WRAPPER = "$HOME/.local/bin/with-seat team"
 
 
 # ── Extending JOBS ───────────────────────────────────────────────────────────
@@ -480,13 +501,13 @@ def merged_crontab(live: str) -> str:
         elif block is not None:
             block.append(line)
             if line.startswith(BLOCK_END):
-                if any(ours in entry for entry in block):
+                if any(ours in unwrapped(entry) for entry in block):
                     kept += [] if placed else crontab_block().splitlines()
                     placed = True
                 else:
                     kept += block
                 block = None
-        elif ours not in line:
+        elif ours not in unwrapped(line):
             kept.append(line)
     kept += block or []
     if not placed:
@@ -520,7 +541,7 @@ def installed_block(live: str, checkout: str = CRON_CWD) -> list[str] | None:
         elif block is not None:
             block.append(line)
             if line.startswith(BLOCK_END):
-                if any(ours in entry for entry in block):
+                if any(ours in unwrapped(entry) for entry in block):
                     return block
                 block = None
     return None

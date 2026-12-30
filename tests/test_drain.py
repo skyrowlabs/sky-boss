@@ -216,6 +216,18 @@ def test_a_run_no_agent_can_start_in_declines_once(world, monkeypatch):
     assert [r.reason for r in made.recorded] == ["no seat"]
 
 
+def test_a_seat_with_no_credential_fails_the_run_and_spends_no_attempt(world, monkeypatch):
+    from scripts.reporting import jobs
+
+    made = world(issues=[issue(1), issue(2)])
+    monkeypatch.setattr(jobs, "SEATS", (*jobs.SEATS, jobs.Seat("team", "a seat", "TEAM_CLAUDE")))
+    monkeypatch.setenv(jobs.SEAT_ENV, "team")
+    monkeypatch.delenv("TEAM_CLAUDE", raising=False)
+    assert drain.run(DRAIN, base_branch="main") == 1
+    assert [(r.outcome, "TEAM_CLAUDE" in r.reason) for r in made.recorded] == [("failed", True)]
+    assert not made.agent_ran and not any(call[:3] == ["gh", "issue", "comment"] for call in made.calls)
+
+
 @pytest.mark.parametrize(("elapsed", "worked"), [(0, 2), (drain.RUN_BUDGET_S, 1)])
 def test_another_issue_starts_only_when_a_whole_agent_run_fits(world, monkeypatch, elapsed, worked):
     made = world(issues=[issue(1), issue(2)])

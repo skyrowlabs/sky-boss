@@ -76,10 +76,12 @@ comments the agent's notes on Dependabot's pull request and labels it
 
 Every agent runs as a **seat**, one of `SEATS` in `scripts/reporting/jobs.py`.
 The generated cron block sets `SB_SEAT`, and `cron --check` is
-red without it. `personal`, the only seat shipped, is whoever is logged into
-`claude` and `gh` on the host. An automation seat names the variables holding
-its Claude and GitHub tokens, and refuses to run when they are unset rather than
+red when the installed block names any seat but `CRON_SEAT`. `personal`, the only
+seat shipped, is whoever is logged into `claude` and `gh` on the host. An
+automation seat names the variables holding its Claude and GitHub tokens. When
+one is unset the run is recorded `failed` and its monitor goes down, rather than
 falling back to `personal`. Each ledger row records the seat that ran.
+§ Adding a seat has the steps.
 
 Every job starts `schedule_offset()` minutes after its slot, from a hash of the
 checkout's path, so checkouts sharing one host's crontab do not all start at
@@ -296,6 +298,36 @@ crontab half is unenforceable from here — it is a change to a crontab on a hos
 this repo cannot see.
 
 ---
+
+## Adding a seat
+
+1. In `scripts/reporting/jobs.py`, append the seat in that file's own space, and
+   say that scheduled jobs use it:
+
+   ```python
+   SEATS += (Seat("team", "the automation seat", "TEAM_CLAUDE_TOKEN"),)
+   CRON_SEAT = "team"
+   CRON_WRAPPER = "$HOME/.local/bin/with-seat team"
+   ```
+
+   The third field names the variable holding a `claude setup-token` token. A
+   fourth names one holding a GitHub token; without it the seat uses `gh`'s login.
+2. Declare each variable in `.env.example`, empty, with `# secret` on the line above.
+3. Supply the token. Cron starts with an almost empty environment and no login
+   session, so a token exported in your shell never reaches a job. `CRON_WRAPPER` is
+   the command every cron line runs its job through, and **putting the token in the
+   environment is its work**: it is host tooling this repository does not ship. It
+   takes the job as its trailing arguments and passes its output and exit code on.
+   Without a token it should still run the job with the variable unset, so the
+   refusal reaches the ledger and the monitor.
+4. Run `dev report cron --install`, then `dev report cron --check`. The installed
+   block does not follow the registry by itself.
+
+Never write a token into `jobs.py`, `CRON_WRAPPER` or the crontab: the first two are
+committed, and `cron --install` saves copies of the third.
+
+`cron --check` does not try the token. The first run does, and says so in
+`dev report watch`.
 
 ## What this is not
 

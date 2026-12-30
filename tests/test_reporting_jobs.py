@@ -34,7 +34,9 @@ from scripts.reporting.jobs import (  # noqa: E402
     SINKS,
     _allowlisted,
     crontab_block,
+    installed_block,
     merged_crontab,
+    unwrapped,
 )
 
 
@@ -334,13 +336,13 @@ def test_a_siblings_crontab_line_is_not_read_as_ours():
     gate that works.
     """
     for job in scanned(JOBS, "registered jobs"):
-        assert job.needle() in job.cron_line(), f"{job.key}: our own line is not recognised as ours"
+        assert job.needle() in unwrapped(job.cron_line()), f"{job.key}: our own line is not recognised as ours"
 
         elsewhere = job.cron_line().replace(str(PROJECT_ROOT), "/somewhere/else/another-repo")
-        wrapper = job.cron_line().replace("&& ./", "&& ./other-")
+        wrapper = job.cron_line().replace(" ./", " ./other-")
         for forged, what in ((elsewhere, "another checkout"), (wrapper, "another wrapper")):
             assert f"report {job.key}" in forged, f"{job.key}: the {what} plant did not land"
-            assert job.needle() not in forged, f"{job.key}: a line from {what} read as ours"
+            assert job.needle() not in unwrapped(forged), f"{job.key}: a line from {what} read as ours"
 
 
 def _prompt(job) -> str:
@@ -450,6 +452,91 @@ def test_cron_check_on_an_empty_crontab_is_green_only_when_every_job_is_held(mon
     monkeypatch.setattr(shellout, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, "", ""))
     result = CliRunner().invoke(module("report").report, ["cron", "--check"])
     assert result.exit_code == (0 if held == "every" else 1), result.output
+
+
+WRAPPERS = ("", "$HOME/.local/bin/with-seat team", "/opt/other --quiet")
+
+
+def _set_wrapper(monkeypatch, wrapper):
+    from scripts.reporting import jobs
+
+    monkeypatch.setattr(jobs, "CRON_WRAPPER", wrapper)
+
+
+def test_a_wrapper_runs_every_job_and_the_line_is_still_ours(monkeypatch):
+    for wrapper in WRAPPERS:
+        _set_wrapper(monkeypatch, wrapper)
+        for job in scanned(JOBS, "registered jobs"):
+            between = f" {wrapper} " if wrapper else " "
+            assert f"cd {PROJECT_ROOT} &&{between}./dev report {job.key} >> " in job.cron_line()
+            assert job.needle() in unwrapped(job.cron_line()), wrapper
+
+
+def test_an_install_replaces_a_block_made_under_another_wrapper(monkeypatch, tmp_path):
+    """Found only under today's wrapper, the old block would stay beside the new one and every job run twice."""
+    from scripts.reporting import jobs
+
+    scheduled = tmp_path / "schedule_allowlist.yaml"  # a tree may hold every job off, and its block has no line
+    scheduled.write_text("", encoding="utf-8")
+    monkeypatch.setattr(jobs, "SCHEDULE_ALLOWLIST", scheduled)
+    for old in WRAPPERS:
+        for new in WRAPPERS:
+            _set_wrapper(monkeypatch, old)
+            live = "0 1 * * * /somebody/elses\n" + crontab_block()
+            assert installed_block(live), old
+            _set_wrapper(monkeypatch, new)
+            assert merged_crontab(live) == "0 1 * * * /somebody/elses\n" + crontab_block(), (old, new)
+
+
+def test_a_wrapped_job_runs_from_the_line_as_cron_would(tmp_path, monkeypatch):
+    """The line is executed, not read: the wrapper gets the job as arguments, in the checkout, and its exit code."""
+    from scripts.reporting import jobs
+
+    checkout, wrapper = tmp_path / "tree", tmp_path / "with-seat"
+    (checkout / jobs.CRON_LOG).parent.mkdir(parents=True)
+    wrapper.write_text('#!/bin/sh\nTEAM_CLAUDE="for-$1"; export TEAM_CLAUDE; shift; exec "$@"\n', encoding="utf-8")
+    cli = checkout / "dev"
+    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$TEAM_CLAUDE $PWD $*"; exit 7\n', encoding="utf-8")
+    for script in (wrapper, cli):
+        script.chmod(0o755)
+    monkeypatch.setattr(jobs, "SCHEDULE_OFFSET_PINNED", 0)
+    monkeypatch.setattr(jobs, "CRON_CWD", str(checkout))
+    _set_wrapper(monkeypatch, "$HOME/with-seat team")
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    ran = subprocess.run(["/bin/bash", "-c", JOBS[0].command()], env=env, capture_output=True, text=True)
+    logged = (checkout / jobs.CRON_LOG).read_text(encoding="utf-8").strip()
+    assert (ran.returncode, logged) == (7, f"for-team {checkout} report {JOBS[0].key}"), ran.stderr
+
+
+@pytest.mark.parametrize(
+    ("installed", "code", "says"),
+    [
+        (("team", "w team"), 0, "matches the registry"),
+        (("personal", "w team"), 1, "to personal, and this tree's jobs run as 'team'"),
+        (("team", ""), 1, "CRON_WRAPPER"),
+        (("team", "w other"), 1, "CRON_WRAPPER"),
+    ],
+)
+def test_cron_check_holds_the_installed_seat_and_wrapper_to_the_registrys(monkeypatch, tmp_path, installed, code, says):
+    """A repo that changed its seat and did not reinstall goes on billing the old one, and read as green."""
+    from click.testing import CliRunner
+
+    from scripts.reporting import jobs, shellout
+    from tests.shell import module
+
+    allowlist = tmp_path / "schedule_allowlist.yaml"
+    allowlist.write_text("", encoding="utf-8")
+    monkeypatch.setattr(jobs, "SCHEDULE_ALLOWLIST", allowlist)
+    monkeypatch.setattr(jobs, "host_zone_disagreement", lambda: "")
+    monkeypatch.setattr(module("report"), "_main_checkout", lambda: None)
+    monkeypatch.setattr(jobs, "CRON_SEAT", installed[0])
+    _set_wrapper(monkeypatch, installed[1])
+    live = f"{jobs.SEAT_ENV}=somebody-elses\n" + crontab_block()
+    monkeypatch.setattr(jobs, "CRON_SEAT", "team")
+    _set_wrapper(monkeypatch, "w team")
+    monkeypatch.setattr(shellout, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, live, ""))
+    result = CliRunner().invoke(module("report").report, ["cron", "--check"])
+    assert result.exit_code == code and says in " ".join(result.output.split()), result.output
 
 
 def test_only_a_lane_drainer_takes_an_issue_and_it_reaches_the_job(monkeypatch):

@@ -72,6 +72,17 @@ def calls(made, *prefix):
     return [call for call in made.calls if call[: len(prefix)] == list(prefix)]
 
 
+def test_a_seat_with_no_credential_fails_the_run_before_a_branch(world, monkeypatch):
+    from scripts.reporting import jobs
+
+    made = world(held=[held(1)])
+    monkeypatch.setattr(jobs, "SEATS", (*jobs.SEATS, jobs.Seat("team", "a seat", "TEAM_CLAUDE")))
+    monkeypatch.setenv(jobs.SEAT_ENV, "team")
+    monkeypatch.delenv("TEAM_CLAUDE", raising=False)
+    assert dep_migrate.run(base_branch="main") == 1
+    assert [r.outcome for r in made.recorded] == ["failed"] and not calls(made, "git", "switch")
+
+
 def test_nothing_held_is_declined_without_an_agent(world):
     made = world(held=[held(1, [dep_migrate.FAILED_LABEL]), held(2, [dep_migrate.NOT_NEEDED_LABEL])])
     assert dep_migrate.run(base_branch="main") == 0

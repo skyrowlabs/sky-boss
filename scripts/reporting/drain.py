@@ -50,6 +50,7 @@ from scripts.reporting.jobs import (  # noqa: E402
     FIX_POLICIES,
     ISSUES_PER_RUN,
     JOBS_BY_KEY,
+    SeatError,
 )
 
 BRANCH_PREFIX = "agent"
@@ -299,8 +300,8 @@ def _work(drain: Drain, issue: Issue, finish, spent: dict, base_branch: str) -> 
     try:
         argv = agent_runner.agent_argv(prompt) + agent_runner.tool_grants(job.key)
         env = agent_runner.agent_env(job.key)
-    except ValueError as error:  # SeatError included: an identity that cannot run
-        return finish("declined", str(error))
+    except ValueError as error:  # an identity that cannot run is a failure: no later run fixes it
+        return finish("failed" if isinstance(error, SeatError) else "declined", str(error))
     if agent_runner.unrunnable(argv):
         return finish("declined", agent_runner.unrunnable(argv))
 

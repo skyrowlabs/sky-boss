@@ -305,14 +305,14 @@ def run_triage(job_key: str, collect: Callable[[], dict] | dict, *, base_branch:
     started = run_ledger.now()
     branch = current_branch() or ""
 
-    def decline(reason: str) -> int:
-        skip(f"{job.key} declined: {reason}")
+    def decline(reason: str, outcome: str = "declined") -> int:
+        skip(f"{job.key} {outcome}: {reason}")
         if dry_run():
             return 0
         run_ledger.record(
             run_ledger.Run(
                 job=job.key,
-                outcome="declined",
+                outcome=outcome,
                 started=started,
                 finished=run_ledger.now(),
                 branch=branch,
@@ -320,9 +320,9 @@ def run_triage(job_key: str, collect: Callable[[], dict] | dict, *, base_branch:
                 reason=reason,
             )
         )
-        # Up, not down: it executed correctly and chose not to answer.
-        heartbeat(os.environ.get(job.heartbeat_var or ""), "up")
-        return 0
+        # A decline is up: it executed correctly and chose not to answer.
+        heartbeat(os.environ.get(job.heartbeat_var or ""), "down" if outcome == "failed" else "up")
+        return 1 if outcome == "failed" else 0
 
     # ── Rails, before anything expensive ────────────────────────────────
     if branch != base_branch:
@@ -372,7 +372,7 @@ def run_triage(job_key: str, collect: Callable[[], dict] | dict, *, base_branch:
     except FileNotFoundError:
         return decline(f"`{argv[0]}` is not on PATH (cron does not give you your login PATH)")
     except SeatError as error:
-        return decline(str(error))
+        return decline(str(error), "failed")  # no later run fixes it, so it must page somebody
     except subprocess.TimeoutExpired:
         run_ledger.record(
             run_ledger.Run(

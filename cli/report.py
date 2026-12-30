@@ -95,10 +95,10 @@ def cron(print_: bool, check_: bool, install: bool) -> None:
     """The crontab, generated from the registry."""
     from scripts.reporting.jobs import (
         JOBS,
-        SEAT_ENV,
         _allowlisted,
         crontab_block,
         host_zone_disagreement,
+        unwrapped,
         zone_command,
     )
 
@@ -129,15 +129,17 @@ def cron(print_: bool, check_: bool, install: bool) -> None:
         _install(live)
         return
     exempt = _allowlisted()
-    missing, off = [], []
+    missing, stale, off = [], [], []
     for job in JOBS:
         if job.key in exempt:
             off.append(f"{job.key}: off (intentional) — {exempt[job.key]}")
             continue
         # `job.needle()`, not a bare key: a crontab holds every project on the
         # machine, and a sibling repo's line for the same key read as ours.
-        if job.needle() not in live:
+        if job.needle() not in unwrapped(live):
             missing.append(job.key)
+        elif job.wrapped() not in live:
+            stale.append(job.key)
 
     for entry in off:
         skip(entry)
@@ -160,11 +162,10 @@ def cron(print_: bool, check_: bool, install: bool) -> None:
         ok(f"every registered job is intentionally off ({len(off)}), so nothing should be in the crontab")
         return
 
-    # Unset resolves to the default seat and every job still reports ok, so absence
-    # is the silent failure (jam.sense's REPORTING_SEAT); the generated block sets it.
-    if not any(line.strip().startswith(f"{SEAT_ENV}=") for line in live.splitlines()):
-        fail(f"the live crontab declares no {SEAT_ENV}, so no job here names the identity it runs as")
-        detail("  dev report cron --install   # writes the block, which sets it")
+    outdated = _outdated(live, stale)
+    if outdated:
+        fail(outdated)
+        detail("  dev report cron --install   # writes the block, which sets the seat and the wrapper")
         sys.exit(1)
 
     disagreement = host_zone_disagreement()
@@ -175,6 +176,25 @@ def cron(print_: bool, check_: bool, install: bool) -> None:
         sys.exit(1)
 
     ok(f"the live crontab matches the registry ({len(JOBS) - len(off)} scheduled, {len(off)} intentionally off)")
+
+
+def _outdated(live: str, stale: list[str]) -> str:
+    """How the installed block's wrapper (`stale` jobs) or seat differs from the registry's; empty when neither does.
+
+    Unset resolves to the default seat and every job still reports ok, so absence is
+    the silent failure (jam.sense's REPORTING_SEAT), and so is a block installed before
+    CRON_SEAT changed: it goes on billing the old one.
+    """
+    from scripts.reporting.jobs import CRON_SEAT, SEAT_ENV, installed_block
+
+    if stale:
+        return f"{len(stale)} installed job(s) do not run through this tree's CRON_WRAPPER: {', '.join(stale)}"
+    ours = installed_block(live) or live.splitlines()  # a second clone's block may name another seat
+    seats = {line.partition("=")[2].strip() for line in ours if line.strip().startswith(f"{SEAT_ENV}=")}
+    if seats == {CRON_SEAT}:
+        return ""
+    found = f"sets {SEAT_ENV} to {', '.join(sorted(seats))}" if seats else f"declares no {SEAT_ENV}"
+    return f"the live crontab {found}, and this tree's jobs run as {CRON_SEAT!r}"
 
 
 def _install(live: str) -> None:
