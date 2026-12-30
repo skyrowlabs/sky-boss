@@ -417,6 +417,12 @@ SCHEDULE["agent-task"] = ("Thu 02:15", "15 2 * * 4")
 SCHEDULE["agent-fix"] = ("Thu 03:15", "15 3 * * 4")
 
 
+# Scheduled jobs bill the Panzer seat; `with-seat` is host tooling that supplies its token.
+SEATS += (Seat("team3", "the Panzer seat", "REPORTING_CLAUDE_OAUTH_TOKEN_TEAM3"),)
+CRON_SEAT = "team3"
+CRON_WRAPPER = "$HOME/.local/bin/with-seat team3"
+
+
 # ── Skeletor's again below this line ─────────────────────────────────────────
 #
 # The space is bounded on both sides for the reason `scripts/paths.py` measures:
