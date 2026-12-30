@@ -75,6 +75,20 @@ def test_an_agent_that_exits_zero_and_writes_nothing_is_failed(tree, monkeypatch
     assert row["committed"] is None, row
 
 
+def test_a_seat_with_no_credential_is_failed_and_pings_down(tree, monkeypatch):
+    """Recorded as a decline it pinged up, so a lost token would have stopped every agent unseen."""
+    from scripts.reporting import jobs
+
+    monkeypatch.setattr(jobs, "SEATS", (*jobs.SEATS, jobs.Seat("team", "a seat", "TEAM_CLAUDE")))
+    monkeypatch.setenv(jobs.SEAT_ENV, "team")
+    monkeypatch.delenv("TEAM_CLAUDE", raising=False)
+    pings = []
+    monkeypatch.setattr(agent_runner, "heartbeat", lambda url, state: pings.append(state))
+    row = _run_with(monkeypatch, ["true"], tree)
+    assert (row["outcome"], row["agent_ran"], pings) == ("failed", False, ["down"]), row
+    assert "TEAM_CLAUDE" in row["reason"], row
+
+
 def test_a_committing_job_that_writes_and_commits_nothing_is_failed(tree, monkeypatch):
     """stash-flow: refused the commit, the agent exited 0, and the ledger said `ok`."""
     assert JOB.commits, "the fixture's job no longer commits, so this proves nothing"

@@ -71,7 +71,9 @@ def test_a_job_missing_from_the_crontab_is_not_installed_rather_than_overdue(cro
 
 def test_the_installed_offset_moves_every_fire_time(monkeypatch, crontab):
     monkeypatch.setattr(jobs, "SCHEDULE_OFFSET_PINNED", 7)
+    monkeypatch.setattr(jobs, "CRON_WRAPPER", "$HOME/.local/bin/with-seat team")  # and a wrapper hides neither
     crontab["text"] = "\n".join(job.cron_line() for job in JOBS)
+    assert all(entry["scheduled_in_cron"] for entry in status.jobs())
     for minutes in (7, 0):
         if not minutes:  # a block installed before the offset existed fires at the slot (mind.head)
             crontab["text"] = crontab["text"].replace("sleep 420 && ", "")

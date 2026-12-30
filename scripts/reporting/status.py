@@ -27,6 +27,7 @@ from scripts.reporting.jobs import (  # noqa: E402
     _allowlisted,
     now_local,
     schedule_offset,
+    unwrapped,
 )
 
 #: Where `report cron --install` saves the crontab it replaces, named for the instant.
@@ -84,7 +85,7 @@ def _installed_delay(live: str | None, needle: str) -> int:
     """Seconds the live crontab waits before `needle`; the registry's when cron is unreadable."""
     if live is None:
         return schedule_offset() * 60
-    for line in live.splitlines():
+    for line in unwrapped(live).splitlines():
         if needle in line:
             found = re.search(r"sleep (\d+) && " + re.escape(needle), line)
             return int(found.group(1)) if found else 0
@@ -148,7 +149,7 @@ def jobs(now: datetime | None = None) -> list[dict]:
         intentionally_off = job.key in off
         # Absent from the crontab means it never runs, which outranks "overdue"; the
         # same needle `report cron --check` uses. None: the crontab could not be read.
-        in_cron = None if live is None else job.needle() in live
+        in_cron = None if live is None else job.needle() in unwrapped(live)
         # A slot that passed before the block was installed is not a missed run.
         never_due = finished is None and due is not None and installed_at is not None and due < _local(installed_at)
         out.append(

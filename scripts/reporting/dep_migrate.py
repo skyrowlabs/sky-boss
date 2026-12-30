@@ -30,7 +30,7 @@ from scripts.lanes import source_line  # noqa: E402
 from scripts.output import line, skip, step  # noqa: E402
 from scripts.paths import PROJECT_ROOT  # noqa: E402
 from scripts.reporting import agent_runner, run_ledger, shellout  # noqa: E402
-from scripts.reporting.jobs import FIX_POLICIES, JOBS_BY_KEY  # noqa: E402
+from scripts.reporting.jobs import FIX_POLICIES, JOBS_BY_KEY, SeatError  # noqa: E402
 
 JOB_KEY = "dep-migrate"
 #: Written by dependabot-auto-merge.yml on a runtime major it holds.
@@ -166,8 +166,8 @@ def _migrate(pr: dict, finish, spent: dict, base_branch: str) -> int:
     try:
         argv = agent_runner.agent_argv(prompt) + agent_runner.tool_grants(job.key)
         env = agent_runner.agent_env(job.key)
-    except ValueError as error:  # SeatError included: an identity that cannot run
-        return finish("declined", str(error))
+    except ValueError as error:  # an identity that cannot run is a failure: no later run fixes it
+        return finish("failed" if isinstance(error, SeatError) else "declined", str(error))
     if agent_runner.unrunnable(argv):  # or a green suite would label the pull request as needing nothing
         return finish("declined", agent_runner.unrunnable(argv))
     if not os.environ.get(agent_runner.AGENT_CMD_VAR):
