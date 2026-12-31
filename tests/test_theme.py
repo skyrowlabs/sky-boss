@@ -13,6 +13,7 @@ import re
 import pytest
 from narrowing import present
 
+import repo_files
 from skyboss.helpers import PROJECT_ROOT
 from skyboss.output import THEME
 from skyboss.theme import BG, BRAND, DANGER, DECK_ROLES, OK, PAINTED, STYLES, TEXT, TEXT_2, TEXT_3, WARN, css_variables
@@ -394,8 +395,8 @@ def test_the_structure_colour_is_never_used_as_text():
     two. The role keeps its value; what is forbidden is spending it on type.
     """
     offenders = {}
-    for path in sorted(PROJECT_ROOT.rglob("*.css")):
-        if "vendor" in path.parts or ".venv" in path.parts or "node_modules" in path.parts:
+    for path in sorted(repo_files.present("*.css")):
+        if "vendor" in path.relative_to(PROJECT_ROOT).parts:
             continue
         found = re.findall(r"color:\s*var\(--sb-text-3\)", path.read_text())
         if found:
